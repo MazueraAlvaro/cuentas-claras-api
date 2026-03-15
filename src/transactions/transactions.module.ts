@@ -5,12 +5,13 @@ import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Transaction } from 'src/database/entities/transaction.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
+import { UserChannel } from 'src/database/entities/user-channel.entity';
 
 @Module({
   providers: [TransactionService],
   controllers: [TransactionsController],
   imports: [
-    TypeOrmModule.forFeature([Transaction, CreditCard, TransactionCategory]),
+    TypeOrmModule.forFeature([Transaction, CreditCard, TransactionCategory, UserChannel]),
   ],
 })
 export class TransactionsModule {}

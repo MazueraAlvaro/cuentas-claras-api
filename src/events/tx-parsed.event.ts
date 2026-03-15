@@ -20,10 +20,18 @@ export interface TransactionPayload {
     transactionType: TransactionType
 }
 
+export enum TxChannel {
+    TELEGRAM = 'TELEGRAM',
+    WHATSAPP = 'WHATSAPP',
+    SMS = 'SMS',
+}
+
 export class TxParsedEvent {
     eventId: string;
     occurredAt: Date;
     idempotencyKey: string;
     rawText: string;
+    channel: TxChannel;
+    chatId: string;
     transaction: TransactionPayload;
 }

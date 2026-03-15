@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query } from '@nestjs/common';
 import { TransactionService } from './transactions.service';
 import { TransactionDTO } from './dto/transaction.dto';
 import { Ctx, EventPattern, Payload, RmqContext } from '@nestjs/microservices';
@@ -7,6 +7,7 @@ import { CreateTransactionDTO } from './dto/create-transaction.dto';
 import { CurrentUser } from 'src/auth/current-user.decorator';
 import { User } from 'src/database/entities/user.entity';
 import { CreateCreditCardDTO } from './dto/create-credit-card.dto';
+import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
 
 @Controller('transactions')
 export class TransactionsController {
@@ -94,5 +95,26 @@ export class TransactionsController {
     @CurrentUser() user: User,
   ) {
     return this.transactionsService.createTransaction(body, user.id);
+  }
+
+  @Get('/channels')
+  getUserChannels(@CurrentUser() user: User) {
+    return this.transactionsService.getUserChannels(user.id);
+  }
+
+  @Post('/channels')
+  createUserChannel(
+    @Body() body: CreateUserChannelDTO,
+    @CurrentUser() user: User,
+  ) {
+    return this.transactionsService.createUserChannel(body, user.id);
+  }
+
+  @Delete('/channels/:id')
+  deleteUserChannel(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: User,
+  ) {
+    return this.transactionsService.deleteUserChannel(id, user.id);
   }
 }
