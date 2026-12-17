@@ -6,7 +6,11 @@ import { Estimate, EstimatorService } from 'src/estimator/estimator.service';
 import { ExpensesService } from 'src/expenses/expenses.service';
 import { IncomesService } from 'src/incomes/incomes.service';
 import { MonthStatus } from 'src/enums/month-status.enum';
-import { cashOutflow, sumExpenseLines } from 'src/utils/cash-rule.util';
+import {
+  CashRuleLine,
+  cashOutflow,
+  sumExpenseLines,
+} from 'src/utils/cash-rule.util';
 import { BudgetLine, BudgetMonthDTO } from './dto/budget.dto';
 
 // What actually happened (or is booked) is a fact, not an estimate.
@@ -64,13 +68,15 @@ export class BudgetService {
   }
 
   private async fromRealMonth(real: Month, target: Date, userId: number) {
+    // Expenses come from the month's rows only, per §7.7: unlike incomes, an
+    // expense template declared after the month was generated is deliberately
+    // not added to an OPEN month. Do not "fix" this to match the income side.
     const expenses: BudgetLine[] = [];
-    const cashLines: { amount: number; creditCard: boolean; paid: boolean }[] =
-      [];
+    const cashLines: CashRuleLine[] = [];
     for (const row of real.monthExpenses ?? []) {
       expenses.push({
         id: row.expenseId,
-        name: row.expense?.name ?? '',
+        name: row.expense?.name ?? `#${row.expenseId}`,
         estimate: fixedEstimate(row.amount),
         creditCardId: row.creditCardId ?? null,
       });
@@ -90,7 +96,7 @@ export class BudgetService {
       if (!row.received && !isOpen) continue;
       incomes.push({
         id: row.incomeId,
-        name: row.income?.name ?? '',
+        name: row.income?.name ?? `#${row.incomeId}`,
         estimate: fixedEstimate(row.amount),
         creditCardId: null,
       });
@@ -126,8 +132,7 @@ export class BudgetService {
     }
 
     const expenses: BudgetLine[] = [];
-    const cashLines: { amount: number; creditCard: boolean; paid: boolean }[] =
-      [];
+    const cashLines: CashRuleLine[] = [];
     for (const expense of expenseTemplates) {
       if (!expense.projectable) continue;
       const estimate = await this.estimator.estimateExpense(

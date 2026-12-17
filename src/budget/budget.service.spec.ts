@@ -161,7 +161,13 @@ describe('BudgetService', () => {
     const result = await service.getMonth(2026, 5, USER_ID);
 
     expect(result.source).toBe('real');
+    expect(months.findOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ userId: USER_ID }),
+      }),
+    );
     expect(result.expenses[0].estimate.amount).toBe(900);
+    expect(result.expenses[0].estimate.basis).toBe('declarado');
     expect(result.totalExpenses).toBe(900);
     expect(result.totalIncomes).toBe(4800); // received only
     expect(result.freeAmount).toBe(3900);
@@ -216,6 +222,19 @@ describe('BudgetService', () => {
 
     expect(result.incomes.map((l) => l.id)).toEqual([10]);
     expect(estimator.estimateIncome).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a projectable:false expense out of a projected month', async () => {
+    expensesService.getExpensesByMonth.mockResolvedValue([
+      expenseTpl(),
+      expenseTpl({ id: 2, name: 'Pausado', projectable: false }),
+    ]);
+
+    const result = await service.getMonth(2027, 1, USER_ID);
+
+    expect(result.expenses.map((l) => l.id)).toEqual([1]);
+    expect(estimator.estimateExpense).toHaveBeenCalledTimes(1);
+    expect(result.totalExpenses).toBe(1000);
   });
 
   it('uses expected income in a projected month, not -(all expenses)', async () => {
