@@ -4,6 +4,7 @@ import { validate } from 'class-validator';
 import { CreateExpenseDTO } from 'src/expenses/dto/expense.dto';
 import { UpdateExpenseDTO } from 'src/expenses/dto/expense-update.dto';
 import { CreateIncomeDTO } from 'src/incomes/dto/income.dto';
+import { UpdateIncomeDTO } from 'src/incomes/dto/income-update.dto';
 
 const baseExpense = {
   name: 'SOAT',
@@ -22,7 +23,7 @@ const baseIncome = {
   incomeType: 1,
 };
 
-async function errorsFor(cls: any, payload: object) {
+async function errorsFor(cls: new (...args: any[]) => object, payload: object) {
   const errors = await validate(plainToInstance(cls, payload) as object);
   return errors.map((e) => e.property);
 }
@@ -83,6 +84,18 @@ describe('UpdateExpenseDTO partial payloads', () => {
   it('payload without frequency passes', async () => {
     const errors = await errorsFor(UpdateExpenseDTO, { amount: 600000 });
     expect(errors).toEqual([]);
+  });
+
+  it('ANNUAL without anchorMonth fails on anchorMonth (fail-safe)', async () => {
+    const errors = await errorsFor(UpdateExpenseDTO, { frequency: 'ANNUAL' });
+    expect(errors).toEqual(['anchorMonth']);
+  });
+});
+
+describe('UpdateIncomeDTO partial payloads', () => {
+  it('ANNUAL without anchorMonth fails on anchorMonth (fail-safe)', async () => {
+    const errors = await errorsFor(UpdateIncomeDTO, { frequency: 'ANNUAL' });
+    expect(errors).toEqual(['anchorMonth']);
   });
 });
 
