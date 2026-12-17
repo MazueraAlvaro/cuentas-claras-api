@@ -91,4 +91,21 @@ describe('IncomesService.getIncomesByMonth', () => {
       [],
     );
   });
+
+  it('queries recurring branches and a non-recurring branch with startAt, all scoped by userId', async () => {
+    incomesRepository.find.mockResolvedValue([]);
+    await service.getIncomesByMonth(new Date(2027, 5, 1), 7);
+
+    const { where } = incomesRepository.find.mock.calls[0][0];
+    expect(where).toHaveLength(3);
+    for (const branch of where) {
+      expect(branch.userId).toBe(7);
+    }
+    const recurring = where.filter((b) => b.isRecurring === true);
+    const nonRecurring = where.filter((b) => b.isRecurring === false);
+    expect(recurring).toHaveLength(2);
+    expect(nonRecurring).toHaveLength(1);
+    // Presence only: the operator's internals (Not(IsNull())) are not pinned.
+    expect(nonRecurring[0].startAt).toBeDefined();
+  });
 });
