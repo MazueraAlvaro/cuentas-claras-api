@@ -11,20 +11,11 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { Frequency } from 'src/enums/frequency.enum';
+import {
+  requiresAnchorMonth,
+  requiresStartAt,
+} from 'src/utils/frequency-rules.util';
 import { IncomeType } from 'src/database/entities/income-type.entity';
-
-const ANCHORLESS_FREQUENCIES = [Frequency.MONTHLY, Frequency.ONE_TIME];
-
-// anchorMonth is required for any valid frequency other than MONTHLY/ONE_TIME,
-// and is validated whenever it is present. An absent frequency imposes nothing.
-const needsAnchorMonth = (o: { frequency?: Frequency; anchorMonth?: number }) =>
-  o.anchorMonth != null ||
-  (Object.values(Frequency).includes(o.frequency as Frequency) &&
-    !ANCHORLESS_FREQUENCIES.includes(o.frequency as Frequency));
-
-// startAt is required for ONE_TIME, and validated whenever it is present.
-const needsStartAt = (o: { frequency?: Frequency; startAt?: Date }) =>
-  o.startAt != null || o.frequency === Frequency.ONE_TIME;
 
 export class UpdateIncomeDTO {
   @IsString()
@@ -43,7 +34,7 @@ export class UpdateIncomeDTO {
   @IsOptional()
   isRecurring: boolean;
 
-  @ValidateIf(needsStartAt)
+  @ValidateIf(requiresStartAt)
   @IsDateString()
   startAt: Date;
 
@@ -59,7 +50,7 @@ export class UpdateIncomeDTO {
   @IsEnum(Frequency)
   frequency: Frequency;
 
-  @ValidateIf(needsAnchorMonth)
+  @ValidateIf(requiresAnchorMonth)
   @IsInt()
   @Min(1)
   @Max(12)
