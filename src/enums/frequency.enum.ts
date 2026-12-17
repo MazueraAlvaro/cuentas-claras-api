@@ -1,0 +1,8 @@
+export enum Frequency {
+  MONTHLY = 'MONTHLY',
+  BIMONTHLY = 'BIMONTHLY',
+  QUARTERLY = 'QUARTERLY',
+  SEMIANNUAL = 'SEMIANNUAL',
+  ANNUAL = 'ANNUAL',
+  ONE_TIME = 'ONE_TIME',
+}
