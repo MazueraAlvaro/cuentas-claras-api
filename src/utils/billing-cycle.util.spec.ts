@@ -22,7 +22,7 @@ describe('paymentMonthForCharge', () => {
     expect(ymd(result)).toEqual([2027, 4, 1]);
   });
 
-  it('clamps a closing day larger than the month (Feb 2027 has 28 days)', () => {
+  it('treats closing day 30 in a 28-day February as the last day of the month', () => {
     const result = paymentMonthForCharge(new Date(2027, 1, 28), 30);
     expect(ymd(result)).toEqual([2027, 3, 1]);
   });
@@ -37,7 +37,7 @@ describe('paymentMonthForCharge', () => {
     expect(ymd(result)).toEqual([2027, 1, 1]);
   });
 
-  it('clamps closing day 31 to Feb 29 in a leap year', () => {
+  it('treats closing day 31 as Feb 29 in a leap year', () => {
     expect(ymd(paymentMonthForCharge(new Date(2028, 1, 29), 31))).toEqual([
       2028, 3, 1,
     ]);
@@ -52,10 +52,30 @@ describe('paymentMonthForCharge', () => {
     ]);
   });
 
-  it('a charge after a clamped closing falls to the next month statement', () => {
-    // Feb 2027 closes on the 28th; Mar 1 belongs to the March statement.
+  it('a Mar 1 charge falls in the March statement, not the February one', () => {
     expect(ymd(paymentMonthForCharge(new Date(2027, 2, 1), 30))).toEqual([
       2027, 4, 1,
     ]);
   });
+
+  it('closing day 31 on the last day of a 31-day month closes that same day', () => {
+    expect(ymd(paymentMonthForCharge(new Date(2027, 2, 31), 31))).toEqual([
+      2027, 4, 1,
+    ]);
+  });
+
+  it('a December charge on the exact closing day pays in January', () => {
+    expect(ymd(paymentMonthForCharge(new Date(2026, 11, 15), 15))).toEqual([
+      2027, 1, 1,
+    ]);
+  });
+
+  it.each([0, -1, 15.5, NaN, undefined as unknown as number])(
+    'throws a RangeError for invalid closingDay %p',
+    (closingDay) => {
+      expect(() =>
+        paymentMonthForCharge(new Date(2027, 2, 10), closingDay),
+      ).toThrow(RangeError);
+    },
+  );
 });
