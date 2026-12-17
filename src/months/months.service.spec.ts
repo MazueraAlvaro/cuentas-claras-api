@@ -228,3 +228,126 @@ describe('MonthsService.generateMonth (seeding)', () => {
     expect(month.monthExpenses[0].creditCardId).toBeNull();
   });
 });
+
+// §7.1 records addExpenseById/addIncomeById as a path the owner actually uses
+// for ad-hoc rows, so it must seed the same way generateMonth does: the same
+// expense cannot be born at 4.343.921 when generated and at 1.000.000 when
+// added by hand, and a card-charged expense cannot be born as cash.
+describe('MonthsService hand-added rows', () => {
+  const MONTH = new Date(2026, 11, 1);
+
+  function build(
+    expense: any,
+    income: any,
+    estimates: {
+      expense?: Record<number, number>;
+      income?: Record<number, number>;
+    },
+  ) {
+    const month = Object.assign(new Month(), {
+      id: 1,
+      userId: 7,
+      month: MONTH,
+      monthExpenses: [],
+      monthIncomes: [],
+    });
+    const repo = {
+      count: jest.fn().mockResolvedValue(0),
+      findOne: jest.fn().mockResolvedValue(month),
+      save: jest.fn().mockImplementation(async (m: Month) => m),
+    };
+    const incomesService = { findOne: jest.fn().mockResolvedValue(income) };
+    const expensesService = { findOne: jest.fn().mockResolvedValue(expense) };
+    const estimator = {
+      estimateExpense: jest.fn(async (id: number) => ({
+        amount: estimates.expense?.[id],
+      })),
+      estimateIncome: jest.fn(async (id: number) => ({
+        amount: estimates.income?.[id],
+      })),
+    };
+    const service = new MonthsService(
+      repo as any,
+      incomesService as any,
+      expensesService as any,
+      estimator as any,
+    );
+    return { service, estimator };
+  }
+
+  it('seeds a hand-added expense from the estimator, not the template', async () => {
+    const { service, estimator } = build(
+      { id: 1, amount: 1000000, creditCardId: null },
+      null,
+      { expense: { 1: 4343921 } },
+    );
+
+    const month = await service.addExpenseById(1, 1, 7);
+
+    expect(month.monthExpenses[0].amount).toBe(4343921);
+    expect(estimator.estimateExpense).toHaveBeenCalledWith(1, MONTH, 7);
+  });
+
+  it('copies the card link onto a hand-added expense', async () => {
+    const { service } = build({ id: 1, amount: 10, creditCardId: 2 }, null, {
+      expense: { 1: 10 },
+    });
+
+    const month = await service.addExpenseById(1, 1, 7);
+
+    expect(month.monthExpenses[0].creditCardId).toBe(2);
+    expect(month.monthExpenses[0].creditCard).toBe(true);
+  });
+
+  it('leaves a hand-added expense without a card as cash', async () => {
+    const { service } = build({ id: 1, amount: 10, creditCardId: null }, null, {
+      expense: { 1: 10 },
+    });
+
+    const month = await service.addExpenseById(1, 1, 7);
+
+    expect(month.monthExpenses[0].creditCardId).toBeNull();
+    expect(month.monthExpenses[0].creditCard).toBe(false);
+  });
+
+  it('seeds a hand-added income from the estimator, not the template', async () => {
+    const { service, estimator } = build(
+      null,
+      { id: 3, amount: 5000000 },
+      {
+        income: { 3: 5200000 },
+      },
+    );
+
+    const month = await service.addIncomeById(1, 3, 7);
+
+    expect(month.monthIncomes[0].amount).toBe(5200000);
+    expect(estimator.estimateIncome).toHaveBeenCalledWith(3, MONTH, 7);
+  });
+
+  it('seeds a projectable:false hand-added income from its template', async () => {
+    const { service, estimator } = build(
+      null,
+      { id: 3, amount: 0, projectable: false },
+      { income: { 3: 1900000 } },
+    );
+
+    const month = await service.addIncomeById(1, 3, 7);
+
+    expect(month.monthIncomes[0].amount).toBe(0);
+    expect(estimator.estimateIncome).not.toHaveBeenCalled();
+  });
+
+  it('seeds a projectable:false hand-added expense from its template', async () => {
+    const { service, estimator } = build(
+      { id: 1, amount: 1000000, creditCardId: null, projectable: false },
+      null,
+      { expense: { 1: 4343921 } },
+    );
+
+    const month = await service.addExpenseById(1, 1, 7);
+
+    expect(month.monthExpenses[0].amount).toBe(1000000);
+    expect(estimator.estimateExpense).not.toHaveBeenCalled();
+  });
+});

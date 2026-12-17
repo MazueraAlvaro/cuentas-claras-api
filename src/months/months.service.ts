@@ -164,9 +164,14 @@ export class MonthsService {
     }
     const newMonthExpense = new MonthExpense();
     newMonthExpense.expense = expense;
-    newMonthExpense.amount = expense.amount;
+    newMonthExpense.amount = await this.seedExpenseAmount(
+      expense,
+      month.month,
+      userId,
+    );
     newMonthExpense.paid = false;
-    newMonthExpense.creditCard = false;
+    newMonthExpense.creditCardId = expense.creditCardId ?? null;
+    newMonthExpense.creditCard = expense.creditCardId != null;
     month.monthExpenses.push(newMonthExpense);
     this.calculateAndUpdateTotals(month);
     return this.monthRepository.save(month);
@@ -194,7 +199,11 @@ export class MonthsService {
     }
     const newMonthIncome = new MonthIncome();
     newMonthIncome.income = income;
-    newMonthIncome.amount = income.amount;
+    newMonthIncome.amount = await this.seedIncomeAmount(
+      income,
+      month.month,
+      userId,
+    );
     newMonthIncome.received = false;
     month.monthIncomes.push(newMonthIncome);
     this.calculateAndUpdateTotals(month);
