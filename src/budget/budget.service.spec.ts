@@ -526,4 +526,136 @@ describe('BudgetService', () => {
       );
     });
   });
+
+  describe('getYear', () => {
+    const decemberDeficit = {
+      id: 99,
+      status: MonthStatus.CLOSE,
+      monthExpenses: [
+        {
+          amount: 9000,
+          paid: true,
+          creditCard: false,
+          creditCardId: null,
+          expenseId: 1,
+          expense: { id: 1, name: 'Arriendo' },
+        },
+      ],
+      monthIncomes: [
+        {
+          amount: 4000,
+          received: true,
+          incomeId: 10,
+          income: { id: 10, name: 'Salario' },
+        },
+      ],
+    };
+
+    it('returns exactly twelve months, January to December', async () => {
+      const result = await service.getYear(2030, USER_ID);
+
+      expect(result.year).toBe(2030);
+      expect(result.months.map((m) => m.month)).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      ]);
+    });
+
+    it('accumulates freeAmount and keeps the running balance negative', async () => {
+      const free = [100, -300, 50];
+      jest
+        .spyOn(service, 'getMonth')
+        .mockImplementation(async (year, month) => {
+          // Later months resolve first: ordering must not depend on timing.
+          await new Promise((r) => setTimeout(r, (13 - month) * 2));
+          return {
+            year,
+            month,
+            source: 'proyectado',
+            incomes: [],
+            expenses: [],
+            totalIncomes: 0,
+            totalExpenses: 0,
+            cashOutflow: 0,
+            freeAmount: free[month - 1] ?? 0,
+            cardPayments: [],
+          };
+        });
+
+      const result = await service.getYear(2030, USER_ID);
+
+      expect(result.months.slice(0, 3).map((m) => m.runningBalance)).toEqual([
+        100, -200, -150,
+      ]);
+      expect(result.months[11].runningBalance).toBe(-150);
+    });
+
+    it('opens at 0 when the previous December does not exist', async () => {
+      const result = await service.getYear(2030, USER_ID);
+
+      expect(result.openingBalance).toBe(0);
+      expect(result.months.every((m) => !Number.isNaN(m.runningBalance))).toBe(
+        true,
+      );
+      const decemberLookup = months.findOne.mock.calls.find(
+        ([arg]) =>
+          arg.where.month.getFullYear() === 2029 &&
+          arg.where.month.getMonth() === 11,
+      );
+      expect(decemberLookup?.[0].where.userId).toBe(USER_ID);
+    });
+
+    it('keeps a December deficit as a negative opening balance and seeds the running balance with it', async () => {
+      months.findOne.mockImplementation(async ({ where }) =>
+        where.month.getFullYear() === 2026 && where.month.getMonth() === 11
+          ? decemberDeficit
+          : null,
+      );
+
+      const result = await service.getYear(2027, USER_ID);
+
+      expect(result.openingBalance).toBe(-5000);
+      expect(result.months[0].runningBalance).toBe(-5000);
+    });
+
+    it('projects a fully future year as twelve proyectado months without error', async () => {
+      const result = await service.getYear(2030, USER_ID);
+
+      expect(result.months).toHaveLength(12);
+      expect(result.months.every((m) => m.source === 'proyectado')).toBe(true);
+    });
+
+    it('keeps order when some months are real and others projected', async () => {
+      months.findOne.mockImplementation(async ({ where }) =>
+        where.month.getFullYear() === 2027 && where.month.getMonth() === 2
+          ? { ...decemberDeficit, monthIncomes: [] }
+          : null,
+      );
+
+      const result = await service.getYear(2027, USER_ID);
+
+      expect(result.months.map((m) => m.month)).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      ]);
+      expect(result.months[2].source).toBe('real');
+      expect(result.months[3].source).toBe('proyectado');
+    });
+
+    it('measures estimator calls for a representative projected year', async () => {
+      expensesService.getExpensesByMonth.mockResolvedValue(
+        Array.from({ length: 20 }, (_, i) => expenseTpl({ id: 100 + i })),
+      );
+      incomesService.getIncomesByMonth.mockResolvedValue([
+        incomeTpl(),
+        incomeTpl({ id: 11 }),
+      ]);
+
+      await service.getYear(2030, USER_ID);
+
+      const calls =
+        estimator.estimateExpense.mock.calls.length +
+        estimator.estimateIncome.mock.calls.length;
+      console.log(`ESTIMATOR_CALLS_PER_YEAR=${calls}`);
+      expect(calls).toBe(12 * 22);
+    });
+  });
 });

@@ -30,3 +30,11 @@ export interface BudgetMonthDTO {
   freeAmount: number;
   cardPayments: CardPaymentDTO[];
 }
+
+// `runningBalance` is deliberately unfloored: a projection that stops at zero
+// would hide the month the owner most needs to see coming.
+export interface BudgetYearDTO {
+  year: number;
+  openingBalance: number;
+  months: Array<BudgetMonthDTO & { runningBalance: number }>;
+}

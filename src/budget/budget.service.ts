@@ -17,7 +17,12 @@ import {
   isValidClosingDay,
   paymentMonthForCharge,
 } from 'src/utils/billing-cycle.util';
-import { BudgetLine, BudgetMonthDTO, CardPaymentDTO } from './dto/budget.dto';
+import {
+  BudgetLine,
+  BudgetMonthDTO,
+  BudgetYearDTO,
+  CardPaymentDTO,
+} from './dto/budget.dto';
 
 // What actually happened (or is booked) is a fact, not an estimate.
 const fixedEstimate = (amount: number): Estimate => ({
@@ -79,6 +84,44 @@ export class BudgetService {
           ? await this.projectCardPayments(target, userId)
           : [],
     };
+  }
+
+  // The twelve months are independent reads, so they run concurrently; the
+  // running balance is the only sequential part and is folded afterwards in
+  // month order. Promise.all keeps result order regardless of timing.
+  async getYear(year: number, userId: number): Promise<BudgetYearDTO> {
+    const [openingBalance, months] = await Promise.all([
+      this.openingBalanceFor(year, userId),
+      Promise.all(
+        Array.from({ length: 12 }, (_, i) =>
+          this.getMonth(year, i + 1, userId),
+        ),
+      ),
+    ]);
+
+    let balance = openingBalance;
+    return {
+      year,
+      openingBalance,
+      months: months.map((m) => {
+        balance += m.freeAmount;
+        return { ...m, runningBalance: balance };
+      }),
+    };
+  }
+
+  // Previous December's real close: freeAmount recomputed from its lines via
+  // the shared cash rule (incomes - cashOutflow), never Month.currentBalance,
+  // which is floored at zero and would erase a deficit. 0 if it doesn't exist.
+  private async openingBalanceFor(
+    year: number,
+    userId: number,
+  ): Promise<number> {
+    const december = await this.months.findOne({
+      where: { month: new Date(year - 1, 11, 1), userId },
+    });
+    if (!december) return 0;
+    return (await this.getMonth(year - 1, 12, userId)).freeAmount;
   }
 
   private async fromRealMonth(real: Month, target: Date, userId: number) {
