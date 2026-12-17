@@ -49,13 +49,13 @@ export function occursInMonth(rule: OccurrenceRule, month: Date): boolean {
   const target = monthIndex(toParts(month));
   const { frequency, anchorMonth, startAt, endAt } = rule;
 
-  if (endAt !== null && target > monthIndex(toParts(endAt))) return false;
+  if (endAt != null && target > monthIndex(toParts(endAt))) return false;
 
   if (frequency === Frequency.ONE_TIME) {
-    return startAt !== null && target === monthIndex(toParts(startAt));
+    return startAt != null && target === monthIndex(toParts(startAt));
   }
 
-  if (startAt !== null) {
+  if (startAt != null) {
     const start = toParts(startAt);
     // A start after day 1 pushes the first occurrence to the next month.
     const firstMonth = monthIndex(start) + (start.day > 1 ? 1 : 0);

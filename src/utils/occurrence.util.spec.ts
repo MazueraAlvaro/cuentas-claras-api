@@ -71,6 +71,24 @@ describe('occursInMonth', () => {
     expect(occursInMonth(r, month(2028, 4))).toBe(false);
   });
 
+  it('ONE_TIME occurs in its startAt month regardless of the day', () => {
+    const r = rule({
+      frequency: Frequency.ONE_TIME,
+      startAt: new Date(2027, 3, 15),
+    });
+    expect(occursInMonth(r, month(2027, 4))).toBe(true);
+    expect(occursInMonth(r, month(2027, 5))).toBe(false);
+  });
+
+  it('treats undefined startAt/endAt like null (TypeORM rows)', () => {
+    const r = rule({
+      startAt: undefined as unknown as null,
+      endAt: undefined as unknown as null,
+    });
+    expect(() => occursInMonth(r, month(2026, 7))).not.toThrow();
+    expect(occursInMonth(r, month(2026, 7))).toBe(true);
+  });
+
   it('ONE_TIME without startAt never occurs', () => {
     const r = rule({ frequency: Frequency.ONE_TIME });
     for (let m = 1; m <= 12; m++) {
