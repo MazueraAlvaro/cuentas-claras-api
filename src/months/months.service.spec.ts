@@ -36,7 +36,12 @@ async function totalsFor(
     findOne: jest.fn().mockResolvedValue(month),
     save: jest.fn().mockImplementation(async (m: Month) => m),
   };
-  const service = new MonthsService(repo as any, {} as any, {} as any);
+  const service = new MonthsService(
+    repo as any,
+    {} as any,
+    {} as any,
+    {} as any,
+  );
   return service.deleteMonthIncomeById(1, 999, 7);
 }
 
@@ -121,10 +126,8 @@ describe('MonthsService.generateMonth (seeding)', () => {
       repo as any,
       incomesService as any,
       expensesService as any,
+      estimator as any,
     );
-    // property-injected so the pinned characterization suite keeps its
-    // three-argument construction untouched
-    Object.assign(service, { estimatorService: estimator });
     return { service, estimator };
   }
 

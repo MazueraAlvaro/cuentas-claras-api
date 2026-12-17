@@ -1,6 +1,5 @@
 import {
   ForbiddenException,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -24,12 +23,8 @@ export class MonthsService {
     private readonly monthRepository: Repository<Month>,
     private readonly incomesService: IncomesService,
     private readonly expensesService: ExpensesService,
+    private readonly estimatorService: EstimatorService,
   ) {}
-
-  // Property-injected (not a constructor argument) so the characterization
-  // suite, which builds this service positionally, stays untouched.
-  @Inject(EstimatorService)
-  private readonly estimatorService: EstimatorService;
 
   findById(id: number, userId: number) {
     return this.monthRepository.findOne({
