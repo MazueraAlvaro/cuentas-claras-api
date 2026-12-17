@@ -8,7 +8,6 @@ import { Income } from './income.entity';
 import { MonthExpense } from './month-expense.entity';
 import { MonthIncome } from './month-income.entity';
 import { Month } from './month.entity';
-import { PendingMessage } from './pending-message.entity';
 import { TransactionCategory } from './transaction-category.entity';
 import { Transaction } from './transaction.entity';
 import { UserChannel } from './user-channel.entity';
@@ -31,7 +30,6 @@ describe('BudgetOverride entity metadata', () => {
         Month,
         MonthExpense,
         MonthIncome,
-        PendingMessage,
         Transaction,
         TransactionCategory,
         User,
