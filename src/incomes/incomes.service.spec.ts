@@ -106,6 +106,7 @@ describe('IncomesService.getIncomesByMonth', () => {
     expect(recurring).toHaveLength(2);
     expect(nonRecurring).toHaveLength(1);
     // Presence only: the operator's internals (Not(IsNull())) are not pinned.
+    expect(nonRecurring[0].frequency).toBe(Frequency.ONE_TIME);
     expect(nonRecurring[0].startAt).toBeDefined();
   });
 });

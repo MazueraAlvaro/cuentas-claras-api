@@ -9,6 +9,7 @@ import {
   Not,
   Repository,
 } from 'typeorm';
+import { Frequency } from 'src/enums/frequency.enum';
 import { occursInMonth } from 'src/utils/occurrence.util';
 import { UpdateExpenseDTO } from './dto/expense-update.dto';
 import { CreateExpenseDTO } from './dto/expense.dto';
@@ -64,7 +65,12 @@ export class ExpensesService {
         // ONE_TIME rows are stored as non-recurring and a startAt later in
         // the month than day 1 is still that month: no date range here,
         // occursInMonth decides.
-        { isRecurring: false, startAt: Not(IsNull()), userId },
+        {
+          isRecurring: false,
+          frequency: Frequency.ONE_TIME,
+          startAt: Not(IsNull()),
+          userId,
+        },
       ],
     });
     return candidates.filter((row) => occursInMonth(row, month));
