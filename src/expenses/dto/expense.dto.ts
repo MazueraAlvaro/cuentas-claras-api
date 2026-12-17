@@ -4,7 +4,17 @@ import {
   IsBoolean,
   IsDateString,
   IsOptional,
+  IsEnum,
+  IsInt,
+  Min,
+  Max,
+  ValidateIf,
 } from 'class-validator';
+import { Frequency } from 'src/enums/frequency.enum';
+import {
+  requiresAnchorMonth,
+  requiresStartAt,
+} from 'src/utils/frequency-rules.util';
 import { ExpenseType } from 'src/database/entities/expense-type.entity';
 
 export class CreateExpenseDTO {
@@ -23,7 +33,7 @@ export class CreateExpenseDTO {
   @IsNumber()
   dueDay: number;
 
-  @IsOptional()
+  @ValidateIf(requiresStartAt)
   @IsDateString()
   startAt: Date;
 
@@ -33,4 +43,26 @@ export class CreateExpenseDTO {
 
   @IsNumber()
   expenseType: ExpenseType;
+
+  @IsOptional()
+  @IsEnum(Frequency)
+  frequency: Frequency;
+
+  @ValidateIf(requiresAnchorMonth)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  anchorMonth: number;
+
+  @IsOptional()
+  @IsBoolean()
+  projectable: boolean;
+
+  @IsOptional()
+  @IsInt()
+  creditCardId: number;
+
+  @IsOptional()
+  @IsInt()
+  paymentForCreditCardId: number;
 }

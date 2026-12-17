@@ -4,9 +4,14 @@ export class AddCodeToExpenseType1773600003000 implements MigrationInterface {
   name = 'AddCodeToExpenseType1773600003000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(
-      `ALTER TABLE \`expense_type\` ADD \`code\` varchar(20) NULL`,
+    const columns = await queryRunner.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'expense_type' AND COLUMN_NAME = 'code'`,
     );
+    if (columns.length === 0) {
+      await queryRunner.query(
+        `ALTER TABLE \`expense_type\` ADD \`code\` varchar(20) NULL`,
+      );
+    }
 
     const codes: Record<string, string> = {
       Hogar: 'HOGAR',
@@ -19,6 +24,7 @@ export class AddCodeToExpenseType1773600003000 implements MigrationInterface {
       Ahorro: 'AHO',
       Ayudas: 'AYU',
       Otros: 'OTROS',
+      Boda: 'BODA',
     };
 
     for (const [name, code] of Object.entries(codes)) {

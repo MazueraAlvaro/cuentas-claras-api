@@ -43,15 +43,19 @@ src/
 ├── main.ts                 # HTTP server + RabbitMQ microservice bootstrap
 ├── database/
 │   ├── data-source.ts      # TypeORM config (used by CLI and app)
-│   ├── entities/           # 10 entities
+│   ├── entities/           # 14 entities
 │   └── migrations/         # Migration files
+├── auth/                   # JWT strategy, global guard, service-key path
 ├── expenses/               # Expense CRUD + types
 ├── incomes/                # Income CRUD + types
 ├── months/                 # Monthly summaries and reconciliation
+├── budget/                 # Projected budget: year and month endpoints
+├── estimator/              # Amount estimates (override → history → template)
 ├── transactions/           # Credit card transactions + RabbitMQ consumer
+├── pending-messages/       # Unparsed inbound messages
 ├── accumulated/            # Historical cumulative data
 ├── events/                 # RabbitMQ event definitions
-├── enums/                  # Shared enums (TransactionType, etc.)
+├── enums/                  # Shared enums (TransactionType, Frequency, etc.)
 └── utils/                  # Utility functions
 ```
 
@@ -59,17 +63,22 @@ src/
 
 **Dual bootstrap** (`main.ts`): The app runs as both an HTTP server and a RabbitMQ microservice simultaneously. The microservice listens on `RABBITMQ_TX_PARSED_QUEUE` for `TX_PARSED_EVENT` ("tx.parsed") to process bank transactions asynchronously.
 
-**Cross-module dependencies**: `ExpensesService` and `IncomesService` are exported and imported by `MonthsModule` and `AccumulatedModule` for aggregation queries.
+**Cross-module dependencies**: `ExpensesService` and `IncomesService` are exported and imported by `MonthsModule`, `AccumulatedModule` and `BudgetModule` for aggregation queries.
+
+**`MonthsModule` imports `EstimatorModule`, never `BudgetModule`.** The budget reads months; months must not read the budget. Month generation needs estimated amounts, and those come straight from `EstimatorService`.
 
 **Migrations run automatically** (`migrationsRun: true` in data-source). No `synchronize` — all schema changes must go through migrations.
 
-**No auth**: No authentication or authorization guards are implemented.
+**Auth**: `JwtAuthGuard` is registered globally via `APP_GUARD`, so every endpoint requires a JWT unless marked with `@Public()`. A machine path also exists: a request carrying a valid `x-service-key` is authorized, with `x-user-id` naming the user to act as.
 
 **Global `ValidationPipe`** is applied with class-validator DTOs on all endpoints. API prefix is `/api`.
+
+**Tests** are Jest unit specs living as `*.spec.ts` beside the code they cover.
 
 ### Environment Variables
 
 See `.env.example`:
+
 ```
 PORT=3000
 DB_HOST=database

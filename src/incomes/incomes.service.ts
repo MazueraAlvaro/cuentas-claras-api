@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Income } from 'src/database/entities/income.entity';
-import { IsNull, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
+import { occursInMonth } from 'src/utils/occurrence.util';
+import { monthCandidateWhere } from 'src/utils/occurrence-query.util';
 import { UpdateIncomeDTO } from './dto/income-update.dto';
 import { CreateIncomeDTO } from './dto/income.dto';
 import { IncomeType } from 'src/database/entities/income-type.entity';
@@ -36,23 +38,13 @@ export class IncomesService {
     return this.incomesRepository.save({ ...income, ...updateIncomeDTO });
   }
 
-  getIncomesByMonth(month: Date, userId: number) {
-    return this.incomesRepository.find({
-      where: [
-        {
-          isRecurring: true,
-          startAt: LessThanOrEqual(month),
-          endAt: MoreThanOrEqual(month),
-          userId,
-        },
-        {
-          isRecurring: true,
-          startAt: LessThanOrEqual(month),
-          endAt: IsNull(),
-          userId,
-        },
-      ],
+  // The query only narrows candidates (userId, date range, ONE_TIME rows); the
+  // declared frequency is resolved in memory by occursInMonth.
+  async getIncomesByMonth(month: Date, userId: number): Promise<Income[]> {
+    const candidates = await this.incomesRepository.find({
+      where: monthCandidateWhere<Income>(month, userId),
     });
+    return candidates.filter((row) => occursInMonth(row, month));
   }
 
   findAllTypes() {

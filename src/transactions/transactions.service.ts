@@ -9,6 +9,8 @@ import { RmqContext } from '@nestjs/microservices';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
 import { CreateTransactionDTO } from './dto/create-transaction.dto';
 import { CreateCreditCardDTO } from './dto/create-credit-card.dto';
+import { UserChannel } from 'src/database/entities/user-channel.entity';
+import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
 
 @Injectable()
 export class TransactionService {
@@ -19,6 +21,8 @@ export class TransactionService {
     private readonly creditCardRepository: Repository<CreditCard>,
     @InjectRepository(TransactionCategory)
     private readonly transactionCategoryRepository: Repository<TransactionCategory>,
+    @InjectRepository(UserChannel)
+    private readonly userChannelRepository: Repository<UserChannel>,
   ) {}
 
   async registerTransaction(transactionDTO: TransactionDTO, userId: number) {
@@ -41,33 +45,44 @@ export class TransactionService {
   ) {
     const transactionObject = this.buildTransactionFromEvent(eventData);
 
+    const userChannel = await this.userChannelRepository.findOneBy({
+      channel: eventData.channel,
+      chatId: eventData.chatId,
+    });
+
+    const userId = userChannel?.userId ?? null;
+
     const cc = await this.creditCardRepository.findOneBy({
       lastDigits: eventData.transaction.accountLast4,
+      ...(userId && { userId }),
     });
 
     const prevTransaction = await this.transactionRepository.findOne({
       where: {
         merchant: eventData.transaction.merchant,
         category: Not(IsNull()),
+        ...(userId && { userId }),
       },
       relations: ['category'],
     });
+
     if (cc) {
       transactionObject.creditCard = cc;
-      transactionObject.userId = cc.userId;
+    }
+    if (userId) {
+      transactionObject.userId = userId;
     }
     if (prevTransaction) {
       transactionObject.category = prevTransaction.category;
     }
 
-    const transaction = this.transactionRepository
+    return this.transactionRepository
       .createQueryBuilder()
       .insert()
       .values(transactionObject)
       .orIgnore()
       .updateEntity(false)
       .execute();
-    return transaction;
   }
 
   buildTransactionFromEvent(eventData: TxParsedEvent): Transaction {
@@ -93,11 +108,7 @@ export class TransactionService {
     return this.creditCardRepository.save({ ...dto, userId });
   }
 
-  async getTransactionsByCard(
-    fromDate: string,
-    toDate: string,
-    userId: number,
-  ) {
+  async getTransactionsByCard(fromDate: string, toDate: string, userId: number) {
     const data = await this.creditCardRepository
       .createQueryBuilder('creditCard')
       .where('creditCard.userId = :userId', { userId })
@@ -146,11 +157,7 @@ export class TransactionService {
     );
   }
 
-  async getCategorySummary(
-    fromDate: string,
-    toDate: string,
-    userId: number,
-  ) {
+  async getCategorySummary(fromDate: string, toDate: string, userId: number) {
     const categories = await this.transactionCategoryRepository.find();
 
     const summary = await Promise.all(
@@ -205,5 +212,17 @@ export class TransactionService {
       userId,
     };
     return this.transactionRepository.save(transactionData);
+  }
+
+  getUserChannels(userId: number) {
+    return this.userChannelRepository.findBy({ userId });
+  }
+
+  createUserChannel(dto: CreateUserChannelDTO, userId: number) {
+    return this.userChannelRepository.save({ ...dto, userId });
+  }
+
+  deleteUserChannel(id: number, userId: number) {
+    return this.userChannelRepository.delete({ id, userId });
   }
 }

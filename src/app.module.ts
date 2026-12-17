@@ -10,6 +10,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AccumulatedModule } from './accumulated/accumulated.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { AuthModule } from './auth/auth.module';
+import { BudgetModule } from './budget/budget.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { AuthModule } from './auth/auth.module';
     AccumulatedModule,
     TransactionsModule,
     AuthModule,
+    BudgetModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }],
 })

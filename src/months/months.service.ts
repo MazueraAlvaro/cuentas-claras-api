@@ -8,8 +8,10 @@ import { MonthExpense } from 'src/database/entities/month-expense.entity';
 import { MonthIncome } from 'src/database/entities/month-income.entity';
 import { Month } from 'src/database/entities/month.entity';
 import { MonthStatus } from 'src/enums/month-status.enum';
+import { EstimatorService } from 'src/estimator/estimator.service';
 import { ExpensesService } from 'src/expenses/expenses.service';
 import { IncomesService } from 'src/incomes/incomes.service';
+import { sumExpenseLines } from 'src/utils/cash-rule.util';
 import { Repository } from 'typeorm';
 import { UpdateMonthExpenseDTO } from './dto/month-expense-update.dto';
 import { UpdateMonthIncomeDTO } from './dto/month-income-update.dto';
@@ -21,6 +23,7 @@ export class MonthsService {
     private readonly monthRepository: Repository<Month>,
     private readonly incomesService: IncomesService,
     private readonly expensesService: ExpensesService,
+    private readonly estimatorService: EstimatorService,
   ) {}
 
   findById(id: number, userId: number) {
@@ -30,14 +33,22 @@ export class MonthsService {
     });
   }
 
+  private normalizeToFirstOfMonth(date: Date | string): Date {
+    const str = String(date);
+    const [year, month] = str.split('-').map(Number);
+    return new Date(year, month - 1, 1);
+  }
+
   findByDate(date: Date, userId: number) {
+    const normalized = this.normalizeToFirstOfMonth(date);
     return this.monthRepository.findOneOrFail({
-      where: { month: date, userId },
+      where: { month: normalized, userId },
       relations: ['monthExpenses.expense', 'monthIncomes.income'],
     });
   }
 
   async generateMonth(month: Date, userId: number) {
+    month = this.normalizeToFirstOfMonth(month);
     const exists = await this.monthRepository.findOne({
       where: { month, userId },
     });
@@ -59,15 +70,51 @@ export class MonthsService {
     return this.monthRepository.save(monthEntity);
   }
 
+  // §7.4-bis: a projectable:false line is never inferred. Income `Saldo` has
+  // a template amount of 0 and ~19 historical occurrences, so the estimator
+  // would hand back the median of past leftovers — a plausible fabricated
+  // number, in the very flow where flipping `received` without retyping the
+  // amount is the obvious action. The row still appears; it is just born at
+  // its template value, so generation only ever changes a projected amount.
+  private async seedExpenseAmount(
+    expense: { id: number; amount: number; projectable?: boolean },
+    month: Date,
+    userId: number,
+  ): Promise<number> {
+    if (expense.projectable === false) return expense.amount;
+    const estimate = await this.estimatorService.estimateExpense(
+      expense.id,
+      month,
+      userId,
+    );
+    return estimate.amount;
+  }
+
+  private async seedIncomeAmount(
+    income: { id: number; amount: number; projectable?: boolean },
+    month: Date,
+    userId: number,
+  ): Promise<number> {
+    if (income.projectable === false) return income.amount;
+    const estimate = await this.estimatorService.estimateIncome(
+      income.id,
+      month,
+      userId,
+    );
+    return estimate.amount;
+  }
+
   private async getMonthRecurringIncomes(month: Date, userId: number) {
     const incomes = await this.incomesService.getIncomesByMonth(month, userId);
-    return incomes.map((income) => {
-      const monthIncome = new MonthIncome();
-      monthIncome.income = income;
-      monthIncome.amount = income.amount;
-      monthIncome.received = false;
-      return monthIncome;
-    });
+    return Promise.all(
+      incomes.map(async (income) => {
+        const monthIncome = new MonthIncome();
+        monthIncome.income = income;
+        monthIncome.amount = await this.seedIncomeAmount(income, month, userId);
+        monthIncome.received = false;
+        return monthIncome;
+      }),
+    );
   }
 
   private async getMonthRecurringExpenses(month: Date, userId: number) {
@@ -75,14 +122,21 @@ export class MonthsService {
       month,
       userId,
     );
-    return expenses.map((expense) => {
-      const monthExpense = new MonthExpense();
-      monthExpense.expense = expense;
-      monthExpense.amount = expense.amount;
-      monthExpense.paid = false;
-      monthExpense.creditCard = false;
-      return monthExpense;
-    });
+    return Promise.all(
+      expenses.map(async (expense) => {
+        const monthExpense = new MonthExpense();
+        monthExpense.expense = expense;
+        monthExpense.amount = await this.seedExpenseAmount(
+          expense,
+          month,
+          userId,
+        );
+        monthExpense.paid = false;
+        monthExpense.creditCardId = expense.creditCardId ?? null;
+        monthExpense.creditCard = expense.creditCardId != null;
+        return monthExpense;
+      }),
+    );
   }
 
   async addExpenseById(monthId: number, expenseId: number, userId: number) {
@@ -110,9 +164,14 @@ export class MonthsService {
     }
     const newMonthExpense = new MonthExpense();
     newMonthExpense.expense = expense;
-    newMonthExpense.amount = expense.amount;
+    newMonthExpense.amount = await this.seedExpenseAmount(
+      expense,
+      month.month,
+      userId,
+    );
     newMonthExpense.paid = false;
-    newMonthExpense.creditCard = false;
+    newMonthExpense.creditCardId = expense.creditCardId ?? null;
+    newMonthExpense.creditCard = expense.creditCardId != null;
     month.monthExpenses.push(newMonthExpense);
     this.calculateAndUpdateTotals(month);
     return this.monthRepository.save(month);
@@ -140,7 +199,11 @@ export class MonthsService {
     }
     const newMonthIncome = new MonthIncome();
     newMonthIncome.income = income;
-    newMonthIncome.amount = income.amount;
+    newMonthIncome.amount = await this.seedIncomeAmount(
+      income,
+      month.month,
+      userId,
+    );
     newMonthIncome.received = false;
     month.monthIncomes.push(newMonthIncome);
     this.calculateAndUpdateTotals(month);
@@ -247,22 +310,9 @@ export class MonthsService {
 
   private calculateAndUpdateTotals(month: Month) {
     const totals = {
-      totalExpenses: 0,
-      totalExpensesCreditCard: 0,
+      ...sumExpenseLines(month.monthExpenses),
       totalIncomes: 0,
-      totalUnpaid: 0,
-      totalUnpaidCreditCard: 0,
     };
-    month.monthExpenses.reduce((totals, monthExpense) => {
-      totals.totalExpenses += monthExpense.amount;
-      totals.totalExpensesCreditCard += monthExpense.creditCard
-        ? monthExpense.amount
-        : 0;
-      totals.totalUnpaid += monthExpense.paid ? 0 : monthExpense.amount;
-      totals.totalUnpaidCreditCard +=
-        !monthExpense.paid && monthExpense.creditCard ? monthExpense.amount : 0;
-      return totals;
-    }, totals);
     month.monthIncomes.reduce((totals, monthIncome) => {
       totals.totalIncomes += monthIncome.received ? monthIncome.amount : 0;
       return totals;
