@@ -99,7 +99,9 @@ describe('BudgetController', () => {
       .get('/budget/2027?userId=99')
       .set('x-user-id', '99')
       .expect(200);
-    expect(budgetService.getMonth).toHaveBeenCalledWith(2027, 3, 7);
-    expect(budgetService.getYear).toHaveBeenCalledWith(2027, 7);
+    // Every recorded call must carry 7: toHaveBeenCalledWith would pass if
+    // only one of them did.
+    expect(budgetService.getMonth.mock.calls).toEqual([[2027, 3, 7]]);
+    expect(budgetService.getYear.mock.calls).toEqual([[2027, 7]]);
   });
 });
