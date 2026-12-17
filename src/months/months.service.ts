@@ -70,18 +70,47 @@ export class MonthsService {
     return this.monthRepository.save(monthEntity);
   }
 
+  // §7.4-bis: a projectable:false line is never inferred. Income `Saldo` has
+  // a template amount of 0 and ~19 historical occurrences, so the estimator
+  // would hand back the median of past leftovers — a plausible fabricated
+  // number, in the very flow where flipping `received` without retyping the
+  // amount is the obvious action. The row still appears; it is just born at
+  // its template value, so generation only ever changes a projected amount.
+  private async seedExpenseAmount(
+    expense: { id: number; amount: number; projectable?: boolean },
+    month: Date,
+    userId: number,
+  ): Promise<number> {
+    if (expense.projectable === false) return expense.amount;
+    const estimate = await this.estimatorService.estimateExpense(
+      expense.id,
+      month,
+      userId,
+    );
+    return estimate.amount;
+  }
+
+  private async seedIncomeAmount(
+    income: { id: number; amount: number; projectable?: boolean },
+    month: Date,
+    userId: number,
+  ): Promise<number> {
+    if (income.projectable === false) return income.amount;
+    const estimate = await this.estimatorService.estimateIncome(
+      income.id,
+      month,
+      userId,
+    );
+    return estimate.amount;
+  }
+
   private async getMonthRecurringIncomes(month: Date, userId: number) {
     const incomes = await this.incomesService.getIncomesByMonth(month, userId);
     return Promise.all(
       incomes.map(async (income) => {
-        const estimate = await this.estimatorService.estimateIncome(
-          income.id,
-          month,
-          userId,
-        );
         const monthIncome = new MonthIncome();
         monthIncome.income = income;
-        monthIncome.amount = estimate.amount;
+        monthIncome.amount = await this.seedIncomeAmount(income, month, userId);
         monthIncome.received = false;
         return monthIncome;
       }),
@@ -95,14 +124,13 @@ export class MonthsService {
     );
     return Promise.all(
       expenses.map(async (expense) => {
-        const estimate = await this.estimatorService.estimateExpense(
-          expense.id,
+        const monthExpense = new MonthExpense();
+        monthExpense.expense = expense;
+        monthExpense.amount = await this.seedExpenseAmount(
+          expense,
           month,
           userId,
         );
-        const monthExpense = new MonthExpense();
-        monthExpense.expense = expense;
-        monthExpense.amount = estimate.amount;
         monthExpense.paid = false;
         monthExpense.creditCardId = expense.creditCardId ?? null;
         monthExpense.creditCard = expense.creditCardId != null;

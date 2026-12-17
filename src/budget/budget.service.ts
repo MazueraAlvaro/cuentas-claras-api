@@ -33,6 +33,15 @@ const fixedEstimate = (amount: number): Estimate => ({
   volatile: false,
 });
 
+// §7.4-bis: projectable:false means "already counted somewhere else", which
+// is true of a real row too — income Saldo is last month's leftover typed by
+// hand, on top of a running balance that already carries it. Strict `=== false`
+// on purpose: a row whose relation did not load (deleted template) must stay,
+// because dropping real committed money would overstate what is free.
+const isNotProjectable = (
+  template: { projectable?: boolean } | null | undefined,
+) => template?.projectable === false;
+
 const sum = (lines: BudgetLine[]) =>
   lines.reduce((total, line) => total + line.estimate.amount, 0);
 
@@ -136,6 +145,7 @@ export class BudgetService {
     const expenses: BudgetLine[] = [];
     const cashLines: CashRuleLine[] = [];
     for (const row of real.monthExpenses ?? []) {
+      if (isNotProjectable(row.expense)) continue;
       expenses.push({
         id: row.expenseId,
         name: row.expense?.name ?? `#${row.expenseId}`,
@@ -155,6 +165,7 @@ export class BudgetService {
       // Closed month: only what was received. Open month: received, plus the
       // expected rows not received yet. Each MonthIncome row is one income,
       // so it is counted once whichever flag it has.
+      if (isNotProjectable(row.income)) continue;
       if (!row.received && !isOpen) continue;
       incomes.push({
         id: row.incomeId,

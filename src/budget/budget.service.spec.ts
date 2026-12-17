@@ -242,6 +242,124 @@ describe('BudgetService', () => {
     expect(result.totalExpenses).toBe(1000);
   });
 
+  // §7.4-bis: projectable:false means "already counted elsewhere" (income
+  // Saldo is the previous month's leftover, which the running balance
+  // already carries). A real row for it is a hand-typed duplicate of the
+  // carry-over, so it must not reach totalIncomes either.
+  it('leaves a projectable:false income row out of a real OPEN month', async () => {
+    months.findOne.mockResolvedValue({
+      id: 1,
+      status: MonthStatus.OPEN,
+      monthExpenses: [],
+      monthIncomes: [
+        {
+          amount: 5000,
+          received: true,
+          incomeId: 10,
+          income: { id: 10, name: 'Salario', projectable: true },
+        },
+        {
+          amount: 2_000_000,
+          received: false,
+          incomeId: 3,
+          income: { id: 3, name: 'Saldo', projectable: false },
+        },
+      ],
+    });
+
+    const result = await service.getMonth(2026, 12, USER_ID);
+
+    expect(result.incomes.map((l) => l.id)).toEqual([10]);
+    expect(result.totalIncomes).toBe(5000);
+    expect(result.freeAmount).toBe(5000);
+  });
+
+  it('leaves a projectable:false income row out of a real CLOSED month', async () => {
+    months.findOne.mockResolvedValue({
+      id: 1,
+      status: MonthStatus.CLOSE,
+      monthExpenses: [],
+      monthIncomes: [
+        {
+          amount: 5000,
+          received: true,
+          incomeId: 10,
+          income: { id: 10, name: 'Salario', projectable: true },
+        },
+        {
+          amount: 2_000_000,
+          received: true,
+          incomeId: 3,
+          income: { id: 3, name: 'Saldo', projectable: false },
+        },
+      ],
+    });
+
+    const result = await service.getMonth(2026, 5, USER_ID);
+
+    expect(result.incomes.map((l) => l.id)).toEqual([10]);
+    expect(result.totalIncomes).toBe(5000);
+  });
+
+  it('leaves a projectable:false expense row out of a real month', async () => {
+    months.findOne.mockResolvedValue({
+      id: 1,
+      status: MonthStatus.CLOSE,
+      monthExpenses: [
+        {
+          amount: 900,
+          paid: true,
+          creditCard: false,
+          creditCardId: null,
+          expenseId: 1,
+          expense: { id: 1, name: 'Arriendo', projectable: true },
+        },
+        {
+          amount: 400,
+          paid: true,
+          creditCard: false,
+          creditCardId: null,
+          expenseId: 2,
+          expense: { id: 2, name: 'Espejo', projectable: false },
+        },
+      ],
+      monthIncomes: [],
+    });
+
+    const result = await service.getMonth(2026, 5, USER_ID);
+
+    expect(result.expenses.map((l) => l.id)).toEqual([1]);
+    expect(result.totalExpenses).toBe(900);
+    expect(result.cashOutflow).toBe(900);
+  });
+
+  // A row whose Expense/Income relation did not load (the template was
+  // deleted) must stay: dropping real committed money would overstate free.
+  it('keeps a real row whose relation is missing', async () => {
+    months.findOne.mockResolvedValue({
+      id: 1,
+      status: MonthStatus.CLOSE,
+      monthExpenses: [
+        {
+          amount: 900,
+          paid: true,
+          creditCard: false,
+          creditCardId: null,
+          expenseId: 1,
+          expense: null,
+        },
+      ],
+      monthIncomes: [
+        { amount: 5000, received: true, incomeId: 10, income: null },
+      ],
+    });
+
+    const result = await service.getMonth(2026, 5, USER_ID);
+
+    expect(result.totalExpenses).toBe(900);
+    expect(result.totalIncomes).toBe(5000);
+  });
+
   it('uses expected income in a projected month, not -(all expenses)', async () => {
     incomesService.getIncomesByMonth.mockResolvedValue([incomeTpl()]);
     expensesService.getExpensesByMonth.mockResolvedValue([expenseTpl()]);

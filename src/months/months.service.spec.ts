@@ -157,6 +157,39 @@ describe('MonthsService.generateMonth (seeding)', () => {
     expect(estimator.estimateIncome).toHaveBeenCalledWith(3, MONTH, 7);
   });
 
+  // §7.4-bis: the estimator's history for income Saldo is 19 past leftovers,
+  // so it would hand back a plausible fabricated median. Generation may only
+  // change the initial amount of lines that are actually projected.
+  it('seeds a projectable:false income from its template despite history', async () => {
+    const { service, estimator } = build(
+      [],
+      [{ id: 3, amount: 0, projectable: false }],
+      { income: { 3: 1900000 } },
+    );
+    const month = await service.generateMonth(
+      '2026-12-01' as unknown as Date,
+      7,
+    );
+    expect(month.monthIncomes).toHaveLength(1);
+    expect(month.monthIncomes[0].amount).toBe(0);
+    expect(estimator.estimateIncome).not.toHaveBeenCalled();
+  });
+
+  it('seeds a projectable:false expense from its template despite history', async () => {
+    const { service, estimator } = build(
+      [{ id: 1, amount: 1000000, creditCardId: null, projectable: false }],
+      [],
+      { expense: { 1: 4343921 } },
+    );
+    const month = await service.generateMonth(
+      '2026-12-01' as unknown as Date,
+      7,
+    );
+    expect(month.monthExpenses).toHaveLength(1);
+    expect(month.monthExpenses[0].amount).toBe(1000000);
+    expect(estimator.estimateExpense).not.toHaveBeenCalled();
+  });
+
   it('keeps paid and received false', async () => {
     const { service } = build(
       [{ id: 1, amount: 10, creditCardId: null }],
