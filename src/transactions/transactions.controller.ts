@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { TransactionService } from './transactions.service';
 import { TransactionDTO } from './dto/transaction.dto';
 import { Ctx, EventPattern, Payload, RmqContext } from '@nestjs/microservices';
@@ -7,6 +18,7 @@ import { CreateTransactionDTO } from './dto/create-transaction.dto';
 import { CurrentUser } from 'src/auth/current-user.decorator';
 import { User } from 'src/database/entities/user.entity';
 import { CreateCreditCardDTO } from './dto/create-credit-card.dto';
+import { UpdateCreditCardDTO } from './dto/update-credit-card.dto';
 import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
 
 @Controller('transactions')
@@ -14,10 +26,7 @@ export class TransactionsController {
   constructor(private readonly transactionsService: TransactionService) {}
 
   @Post('/register')
-  registerTransaction(
-    @Body() body: TransactionDTO,
-    @CurrentUser() user: User,
-  ) {
+  registerTransaction(@Body() body: TransactionDTO, @CurrentUser() user: User) {
     return this.transactionsService.registerTransaction(body, user.id);
   }
 
@@ -48,6 +57,15 @@ export class TransactionsController {
     @CurrentUser() user: User,
   ) {
     return this.transactionsService.createCreditCard(body, user.id);
+  }
+
+  @Patch('/credit-cards/:id')
+  updateCreditCard(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: UpdateCreditCardDTO,
+    @CurrentUser() user: User,
+  ) {
+    return this.transactionsService.updateCreditCard(id, body, user.id);
   }
 
   @Get('/by-cards')

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transaction } from 'src/database/entities/transaction.entity';
 import { TransactionDTO } from './dto/transaction.dto';
@@ -9,6 +9,7 @@ import { RmqContext } from '@nestjs/microservices';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
 import { CreateTransactionDTO } from './dto/create-transaction.dto';
 import { CreateCreditCardDTO } from './dto/create-credit-card.dto';
+import { UpdateCreditCardDTO } from './dto/update-credit-card.dto';
 import { UserChannel } from 'src/database/entities/user-channel.entity';
 import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
 
@@ -108,7 +109,40 @@ export class TransactionService {
     return this.creditCardRepository.save({ ...dto, userId });
   }
 
-  async getTransactionsByCard(fromDate: string, toDate: string, userId: number) {
+  /**
+   * Corrects a stored card. The budget maps every card charge to the month it
+   * gets paid using closingDay, so a wrong closing day silently moves a whole
+   * card payment into the wrong month; until this existed, the seeded value
+   * could only be fixed with direct SQL.
+   */
+  async updateCreditCard(
+    id: number,
+    dto: UpdateCreditCardDTO,
+    userId: number,
+  ): Promise<CreditCard> {
+    // userId is part of the WHERE clause, not a check after the fact: another
+    // user's card is simply not found, so guessing an id reveals nothing.
+    const card = await this.creditCardRepository.findOneBy({ id, userId });
+    if (!card) {
+      throw new NotFoundException(`Credit card ${id} not found`);
+    }
+
+    // Assign only the keys the caller actually sent. Spreading the DTO would
+    // write undefined over stored columns for every field omitted.
+    for (const [key, value] of Object.entries(dto)) {
+      if (value !== undefined) {
+        card[key] = value;
+      }
+    }
+
+    return this.creditCardRepository.save(card);
+  }
+
+  async getTransactionsByCard(
+    fromDate: string,
+    toDate: string,
+    userId: number,
+  ) {
     const data = await this.creditCardRepository
       .createQueryBuilder('creditCard')
       .where('creditCard.userId = :userId', { userId })
@@ -189,7 +223,10 @@ export class TransactionService {
     return summary;
   }
 
-  async createTransaction(transactionDTO: CreateTransactionDTO, userId: number) {
+  async createTransaction(
+    transactionDTO: CreateTransactionDTO,
+    userId: number,
+  ) {
     const category = await this.transactionCategoryRepository.findOneBy({
       id: transactionDTO.category,
     });
