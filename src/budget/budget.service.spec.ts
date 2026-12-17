@@ -876,6 +876,83 @@ describe('BudgetService', () => {
         expect(result.cashOutflow).toBe(5_000_000);
       });
 
+      // month_expense.creditCardId was added as NULL by BudgetSchema and no
+      // migration backfills it, so every month generated before the column
+      // existed would declare nothing — a lower card floor, a lower payment,
+      // a HIGHER freeAmount, on exactly the months the owner looks at. The
+      // expense's own column is the only source those rows have.
+      it('falls back to the expense card for a row generated before the column existed', async () => {
+        givenMonths({
+          '2027-3': {
+            id: 1,
+            status: MonthStatus.OPEN,
+            monthExpenses: [paymentRow(1_000_000)],
+            monthIncomes: [],
+          },
+          '2027-2': {
+            id: 2,
+            status: MonthStatus.CLOSE,
+            monthExpenses: [
+              {
+                amount: 5_000_000,
+                paid: true,
+                creditCard: true,
+                creditCardId: null,
+                expenseId: 2,
+                expense: { id: 2, name: 'SOAT', dueDay: 10, creditCardId: 1 },
+              },
+            ],
+            monthIncomes: [],
+          },
+        });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        expect(result.cardPayments[0].declared.map((l) => l.id)).toEqual([2]);
+        expect(result.cardPayments[0].amount).toBe(5_000_000);
+        expect(result.cashOutflow).toBe(5_000_000);
+      });
+
+      // The row's column is a snapshot of the month it was generated in; the
+      // expense's is current truth. The snapshot wins where it exists, so a
+      // past month keeps the card it was actually charged to.
+      it('prefers the row snapshot over the expense when the card later changed', async () => {
+        creditCards.find.mockResolvedValue([
+          CARD,
+          { id: 4, name: 'MASTER BdO', closingDay: 15 },
+        ]);
+        givenMonths({
+          '2027-3': {
+            id: 1,
+            status: MonthStatus.OPEN,
+            monthExpenses: [paymentRow(1_000_000)],
+            monthIncomes: [],
+          },
+          '2027-2': {
+            id: 2,
+            status: MonthStatus.CLOSE,
+            monthExpenses: [
+              {
+                amount: 5_000_000,
+                paid: true,
+                creditCard: true,
+                creditCardId: 1,
+                expenseId: 2,
+                expense: { id: 2, name: 'SOAT', dueDay: 10, creditCardId: 4 },
+              },
+            ],
+            monthIncomes: [],
+          },
+        });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        const visa = result.cardPayments.find((c) => c.creditCardId === 1);
+        const master = result.cardPayments.find((c) => c.creditCardId === 4);
+        expect(visa?.declared.map((l) => l.id)).toEqual([2]);
+        expect(master).toBeUndefined();
+      });
+
       it('keeps the card payment expense itself out of the declared charges', async () => {
         givenMonths({
           '2027-3': {

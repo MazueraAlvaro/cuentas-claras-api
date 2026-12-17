@@ -373,22 +373,36 @@ export class BudgetService {
       // charge is a fact, and dropping it would lower the card's floor, so
       // less of the payment would reach cashOutflow. The template branch
       // below does keep the guard — that one really is a projection.
-      return (real.monthExpenses ?? [])
-        .filter(
-          (row) =>
-            row.creditCardId != null &&
-            row.expense?.paymentForCreditCardId == null,
-        )
-        .map((row) => ({
+      const candidates: ChargeCandidate[] = [];
+      for (const row of real.monthExpenses ?? []) {
+        // MonthExpense.creditCardId is a SNAPSHOT, written when the month was
+        // generated; Expense.creditCardId is current truth. The snapshot wins
+        // where it exists, so a past month keeps the card it was actually
+        // charged to even after the owner moves the expense to another card.
+        //
+        // The fallback is what makes the transition safe: BudgetSchema added
+        // month_expense.creditCardId as NULL and no migration backfills it,
+        // so for every month generated before the column existed the expense
+        // is the only source there is. Without it those months declare no
+        // charges at all — a lower card floor, a lower payment, a HIGHER
+        // freeAmount, on exactly the months the owner is looking at. Newly
+        // generated months seed the column and self-heal; this covers the
+        // ones already in the table.
+        const creditCardId = row.creditCardId ?? row.expense?.creditCardId;
+        if (creditCardId == null) continue;
+        if (row.expense?.paymentForCreditCardId != null) continue;
+        candidates.push({
           id: row.expenseId,
           name: row.expense?.name ?? `#${row.expenseId}`,
           // No template to read a dueDay from (the Expense was deleted): day
           // 1 is on or before every closing day, so the charge lands in the
           // nearer of its two possible payment months instead of vanishing.
           dueDay: row.expense?.dueDay ?? 1,
-          creditCardId: row.creditCardId,
+          creditCardId,
           amount: row.amount,
-        }));
+        });
+      }
+      return candidates;
     }
 
     const templates = await this.expensesService.getExpensesByMonth(
