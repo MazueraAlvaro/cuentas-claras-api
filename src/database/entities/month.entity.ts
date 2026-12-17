@@ -1,4 +1,4 @@
-import { MonthStatus } from 'src/enums/month-status.enum';
+import { MonthStatus } from '../../enums/month-status.enum';
 import {
   Entity,
   Column,

@@ -9,6 +9,8 @@ import {
 import { ExpenseType } from './expense-type.entity';
 import { MonthExpense } from './month-expense.entity';
 import { User } from './user.entity';
+import { Frequency } from '../../enums/frequency.enum';
+import { CreditCard } from './credit-card.entity';
 
 @Entity()
 export class Expense {
@@ -35,6 +37,26 @@ export class Expense {
 
   @Column()
   dueDay: number;
+
+  @Column({
+    type: 'enum',
+    enum: Frequency,
+    default: Frequency.MONTHLY,
+    nullable: false,
+  })
+  frequency: Frequency;
+
+  @Column({ type: 'tinyint', nullable: true })
+  anchorMonth: number;
+
+  @Column({ type: 'boolean', default: true, nullable: false })
+  projectable: boolean;
+
+  @Column({ nullable: true })
+  creditCardId: number;
+
+  @ManyToOne(() => CreditCard)
+  creditCard: CreditCard;
 
   @Column({ type: 'date', nullable: true })
   startAt: Date;
