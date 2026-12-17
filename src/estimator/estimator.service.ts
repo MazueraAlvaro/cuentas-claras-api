@@ -144,6 +144,10 @@ export class EstimatorService {
   // The target month itself is excluded: its row, if already generated, holds
   // the template amount and would feed the fiction back into the estimate.
   // paid/received and month status are deliberately ignored.
+  // The startAt cutoff is month-granular and ignores the day > 1 shift that
+  // occursInMonth applies: this asks what was actually paid, so a real payment
+  // in the start month is a true observation, whereas occursInMonth decides
+  // whether a budget line exists and so skips a partial first month.
   private window(
     rows: Occurrence[],
     target: Date,

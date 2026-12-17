@@ -76,6 +76,16 @@ describe('EstimatorService', () => {
       });
     });
 
+    it('honours a declared zero over history', async () => {
+      overrides.find.mockResolvedValue([{ id: 1, amount: 0 }]);
+      monthExpenses.find.mockResolvedValue(occurrences([1000, 1200, 1100]));
+
+      const estimate = await service.estimateExpense(1, TARGET, USER_ID);
+
+      expect(estimate.amount).toBe(0);
+      expect(estimate.basis).toBe('declarado');
+    });
+
     it('picks the newest override when duplicates exist', async () => {
       overrides.find.mockResolvedValue([
         { id: 9, amount: 900 },
@@ -130,13 +140,14 @@ describe('EstimatorService', () => {
     });
 
     it('only uses the 12 most recent occurrences, whatever the input order', async () => {
-      // 8 old cheap months (Jan-Aug 2024) and 12 recent ones at 1000.
+      // 8 old cheap months (Jan-Aug 2024) and 12 recent ones at 1000, fed
+      // oldest-first so the window only works if the service sorts.
       const old = Array.from({ length: 8 }, (_, i) => ({
         amount: 10,
         month: { month: new Date(2024, i, 1) },
       }));
       const recent = occurrences(Array(12).fill(1000));
-      monthExpenses.find.mockResolvedValue([...recent, ...old]);
+      monthExpenses.find.mockResolvedValue([...old, ...recent]);
 
       const estimate = await service.estimateExpense(1, TARGET, USER_ID);
 
@@ -146,7 +157,8 @@ describe('EstimatorService', () => {
     });
 
     it('takes the latest 12, not the first 12', async () => {
-      // 20 months: first 8 at 10, last 12 at 1000 -> first-12 would be ~ 505.
+      // 20 months: first 8 at 10, last 12 at 1000 -> the first 12 would be
+      // eight 10s and four 1000s (median 10).
       monthExpenses.find.mockResolvedValue(
         occurrences([...Array(8).fill(10), ...Array(12).fill(1000)]),
       );
