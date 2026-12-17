@@ -67,9 +67,28 @@ describe('IncomesService.getIncomesByMonth', () => {
 
   it('excludes a non-recurring income without startAt', async () => {
     incomesRepository.find.mockResolvedValue([
-      buildIncome({ isRecurring: false, startAt: null as unknown as Date }),
+      buildIncome({
+        isRecurring: false,
+        frequency: Frequency.ONE_TIME,
+        startAt: null as unknown as Date,
+      }),
     ]);
     const result = await service.getIncomesByMonth(new Date(2027, 2, 1), 1);
     expect(result).toEqual([]);
+  });
+
+  it('includes a one-time income only in the month of its startAt', async () => {
+    const income = buildIncome({
+      isRecurring: false,
+      frequency: Frequency.ONE_TIME,
+      startAt: new Date(2027, 5, 15),
+    });
+    incomesRepository.find.mockResolvedValue([income]);
+    expect(await service.getIncomesByMonth(new Date(2027, 5, 1), 1)).toEqual([
+      income,
+    ]);
+    expect(await service.getIncomesByMonth(new Date(2027, 6, 1), 1)).toEqual(
+      [],
+    );
   });
 });

@@ -6,6 +6,7 @@ import {
   IsNull,
   LessThanOrEqual,
   MoreThanOrEqual,
+  Not,
   Repository,
 } from 'typeorm';
 import { occursInMonth } from 'src/utils/occurrence.util';
@@ -43,7 +44,7 @@ export class ExpensesService {
     return this.expensesRepository.save({ ...expense, ...updateExpenseDTO });
   }
 
-  // The query only narrows candidates by userId and date range; the
+  // The query only narrows candidates (userId, date range, ONE_TIME rows); the
   // declared frequency is resolved in memory by occursInMonth.
   async getExpensesByMonth(month: Date, userId: number): Promise<Expense[]> {
     const candidates = await this.expensesRepository.find({
@@ -60,12 +61,13 @@ export class ExpensesService {
           endAt: IsNull(),
           userId,
         },
+        // ONE_TIME rows are stored as non-recurring and a startAt later in
+        // the month than day 1 is still that month: no date range here,
+        // occursInMonth decides.
+        { isRecurring: false, startAt: Not(IsNull()), userId },
       ],
     });
-    return candidates.filter(
-      (row) =>
-        row.isRecurring && row.startAt != null && occursInMonth(row, month),
-    );
+    return candidates.filter((row) => occursInMonth(row, month));
   }
 
   getExpensesHistory(

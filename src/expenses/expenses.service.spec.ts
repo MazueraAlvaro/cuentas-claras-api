@@ -67,9 +67,28 @@ describe('ExpensesService.getExpensesByMonth', () => {
 
   it('excludes a non-recurring expense without startAt', async () => {
     expensesRepository.find.mockResolvedValue([
-      buildExpense({ isRecurring: false, startAt: null as unknown as Date }),
+      buildExpense({
+        isRecurring: false,
+        frequency: Frequency.ONE_TIME,
+        startAt: null as unknown as Date,
+      }),
     ]);
     const result = await service.getExpensesByMonth(new Date(2027, 2, 1), 1);
     expect(result).toEqual([]);
+  });
+
+  it('includes a one-time expense only in the month of its startAt', async () => {
+    const expense = buildExpense({
+      isRecurring: false,
+      frequency: Frequency.ONE_TIME,
+      startAt: new Date(2027, 5, 15),
+    });
+    expensesRepository.find.mockResolvedValue([expense]);
+    expect(await service.getExpensesByMonth(new Date(2027, 5, 1), 1)).toEqual([
+      expense,
+    ]);
+    expect(await service.getExpensesByMonth(new Date(2027, 6, 1), 1)).toEqual(
+      [],
+    );
   });
 });
