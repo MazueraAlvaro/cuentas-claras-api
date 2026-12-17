@@ -101,11 +101,12 @@ export class BudgetSchema1773900000000 implements MigrationInterface {
           \`month\` int NOT NULL,
           \`amount\` int NOT NULL,
           \`note\` varchar(255) NULL,
-          UNIQUE INDEX \`IDX_budget_override_unique\` (\`userId\`, \`expenseId\`, \`incomeId\`, \`year\`, \`month\`),
+          INDEX \`IDX_budget_override_lookup\` (\`userId\`, \`year\`, \`month\`),
           PRIMARY KEY (\`id\`),
           CONSTRAINT \`FK_budget_override_userId\` FOREIGN KEY (\`userId\`) REFERENCES \`user\`(\`id\`) ON DELETE NO ACTION ON UPDATE NO ACTION,
           CONSTRAINT \`FK_budget_override_expenseId\` FOREIGN KEY (\`expenseId\`) REFERENCES \`expense\`(\`id\`) ON DELETE CASCADE ON UPDATE NO ACTION,
-          CONSTRAINT \`FK_budget_override_incomeId\` FOREIGN KEY (\`incomeId\`) REFERENCES \`income\`(\`id\`) ON DELETE CASCADE ON UPDATE NO ACTION
+          CONSTRAINT \`FK_budget_override_incomeId\` FOREIGN KEY (\`incomeId\`) REFERENCES \`income\`(\`id\`) ON DELETE CASCADE ON UPDATE NO ACTION,
+          CONSTRAINT \`CHK_budget_override_target\` CHECK ((\`expenseId\` IS NULL) <> (\`incomeId\` IS NULL))
         ) ENGINE=InnoDB
       `);
     }

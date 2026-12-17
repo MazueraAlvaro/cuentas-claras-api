@@ -10,11 +10,7 @@ import { Income } from './income.entity';
 import { User } from './user.entity';
 
 @Entity()
-@Index(
-  'IDX_budget_override_unique',
-  ['userId', 'expenseId', 'incomeId', 'year', 'month'],
-  { unique: true },
-)
+@Index('IDX_budget_override_lookup', ['userId', 'year', 'month'])
 export class BudgetOverride {
   @PrimaryGeneratedColumn()
   id: number;

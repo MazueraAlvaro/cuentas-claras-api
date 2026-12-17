@@ -1,4 +1,4 @@
-import { TxChannel } from '../../events/tx-parsed.event';
+import { TxChannel } from 'src/events/tx-parsed.event';
 import {
   Column,
   Entity,
