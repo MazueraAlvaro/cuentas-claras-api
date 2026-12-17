@@ -1,8 +1,10 @@
+import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { FindOperator } from 'typeorm';
 import { Expense } from 'src/database/entities/expense.entity';
 import { ExpenseType } from 'src/database/entities/expense-type.entity';
+import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Frequency } from 'src/enums/frequency.enum';
 import { ExpensesService } from './expenses.service';
 
@@ -32,6 +34,10 @@ describe('ExpensesService.getExpensesByMonth', () => {
         {
           provide: getRepositoryToken(ExpenseType),
           useValue: { find: jest.fn() },
+        },
+        {
+          provide: getRepositoryToken(CreditCard),
+          useValue: { findOneBy: jest.fn() },
         },
       ],
     }).compile();
@@ -151,5 +157,102 @@ describe('ExpensesService.getExpensesByMonth', () => {
       expect(branch.frequency.value).toContain(Frequency.ANNUAL);
       expect(branch.frequency.value).not.toContain(Frequency.ONE_TIME);
     }
+  });
+});
+
+// Picking a card is reachable from the UI now, so a stale or foreign card id
+// arrives as ordinary traffic. The database FK only enforces existence, and it
+// reports a violation as a 500; ownership it never checks at all.
+describe('ExpensesService card references', () => {
+  const USER_ID = 7;
+  let service: ExpensesService;
+  let expensesRepository: { save: jest.Mock; findOneByOrFail: jest.Mock };
+  let creditCardRepository: { findOneBy: jest.Mock };
+
+  beforeEach(async () => {
+    expensesRepository = {
+      save: jest.fn((e) => ({ ...e, id: 99 })),
+      findOneByOrFail: jest.fn().mockResolvedValue(buildExpense({ id: 99 })),
+    };
+    creditCardRepository = { findOneBy: jest.fn() };
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        ExpensesService,
+        { provide: getRepositoryToken(Expense), useValue: expensesRepository },
+        {
+          provide: getRepositoryToken(ExpenseType),
+          useValue: { find: jest.fn() },
+        },
+        {
+          provide: getRepositoryToken(CreditCard),
+          useValue: creditCardRepository,
+        },
+      ],
+    }).compile();
+    service = moduleRef.get(ExpensesService);
+  });
+
+  const dto = (over: Record<string, unknown> = {}) =>
+    ({
+      name: 'SOAT',
+      description: 'd',
+      amount: 500000,
+      isRecurring: true,
+      dueDay: 10,
+      ...over,
+    }) as any;
+
+  it("rejects a creditCardId that is not the user's, without saving", async () => {
+    creditCardRepository.findOneBy.mockResolvedValue(null);
+
+    await expect(
+      service.create(dto({ creditCardId: 4 }), USER_ID),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(expensesRepository.save).not.toHaveBeenCalled();
+  });
+
+  it("rejects a paymentForCreditCardId that is not the user's", async () => {
+    creditCardRepository.findOneBy.mockResolvedValue(null);
+
+    await expect(
+      service.create(dto({ paymentForCreditCardId: 4 }), USER_ID),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('scopes the card lookup to the requesting user', async () => {
+    creditCardRepository.findOneBy.mockResolvedValue({
+      id: 4,
+      userId: USER_ID,
+    });
+
+    await service.create(dto({ creditCardId: 4 }), USER_ID);
+
+    expect(creditCardRepository.findOneBy).toHaveBeenCalledWith({
+      id: 4,
+      userId: USER_ID,
+    });
+  });
+
+  it('does not look a card up when neither reference is sent', async () => {
+    await service.create(dto(), USER_ID);
+
+    expect(creditCardRepository.findOneBy).not.toHaveBeenCalled();
+    expect(expensesRepository.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts an explicit null, which clears the reference', async () => {
+    await service.create(dto({ creditCardId: null }), USER_ID);
+
+    expect(creditCardRepository.findOneBy).not.toHaveBeenCalled();
+    expect(expensesRepository.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('guards update the same way as create', async () => {
+    creditCardRepository.findOneBy.mockResolvedValue(null);
+
+    await expect(
+      service.update(99, dto({ creditCardId: 4 }), USER_ID),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(expensesRepository.save).not.toHaveBeenCalled();
   });
 });
