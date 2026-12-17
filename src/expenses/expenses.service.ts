@@ -1,16 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Expense } from 'src/database/entities/expense.entity';
-import {
-  Between,
-  IsNull,
-  LessThanOrEqual,
-  MoreThanOrEqual,
-  Not,
-  Repository,
-} from 'typeorm';
-import { Frequency } from 'src/enums/frequency.enum';
+import { Between, Repository } from 'typeorm';
 import { occursInMonth } from 'src/utils/occurrence.util';
+import { monthCandidateWhere } from 'src/utils/occurrence-query.util';
 import { UpdateExpenseDTO } from './dto/expense-update.dto';
 import { CreateExpenseDTO } from './dto/expense.dto';
 import { ExpenseType } from 'src/database/entities/expense-type.entity';
@@ -49,29 +42,7 @@ export class ExpensesService {
   // declared frequency is resolved in memory by occursInMonth.
   async getExpensesByMonth(month: Date, userId: number): Promise<Expense[]> {
     const candidates = await this.expensesRepository.find({
-      where: [
-        {
-          isRecurring: true,
-          startAt: LessThanOrEqual(month),
-          endAt: MoreThanOrEqual(month),
-          userId,
-        },
-        {
-          isRecurring: true,
-          startAt: LessThanOrEqual(month),
-          endAt: IsNull(),
-          userId,
-        },
-        // ONE_TIME rows are stored as non-recurring and a startAt later in
-        // the month than day 1 is still that month: no date range here,
-        // occursInMonth decides.
-        {
-          isRecurring: false,
-          frequency: Frequency.ONE_TIME,
-          startAt: Not(IsNull()),
-          userId,
-        },
-      ],
+      where: monthCandidateWhere<Expense>(month, userId),
     });
     return candidates.filter((row) => occursInMonth(row, month));
   }
