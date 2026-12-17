@@ -40,7 +40,7 @@ const toParts = (date: Date | string): DateParts => {
 const monthIndex = ({ year, month }: DateParts) => year * 12 + month;
 
 export function normalizeToMonth(date: Date | string | null): Date | null {
-  if (date === null) return null;
+  if (date == null) return null;
   const { year, month } = toParts(date);
   return new Date(year, month, 1);
 }
@@ -63,7 +63,7 @@ export function occursInMonth(rule: OccurrenceRule, month: Date): boolean {
   }
 
   if (frequency === Frequency.MONTHLY) return true;
-  if (anchorMonth === null) return false;
+  if (anchorMonth == null) return false;
 
   const period = PERIOD_IN_MONTHS[frequency];
   const offset = target - (anchorMonth - 1);

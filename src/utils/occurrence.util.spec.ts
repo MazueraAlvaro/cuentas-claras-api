@@ -106,6 +106,16 @@ describe('occursInMonth', () => {
     }
   });
 
+  it('non-MONTHLY with undefined anchorMonth never occurs', () => {
+    const r = rule({
+      frequency: Frequency.QUARTERLY,
+      anchorMonth: undefined as unknown as null,
+    });
+    for (let m = 1; m <= 12; m++) {
+      expect(occursInMonth(r, month(2026, m))).toBe(false);
+    }
+  });
+
   it('ANNUAL without anchorMonth never occurs', () => {
     const r = rule({ frequency: Frequency.ANNUAL });
     for (let m = 1; m <= 12; m++) {
@@ -139,5 +149,9 @@ describe('normalizeToMonth', () => {
 
   it('returns null for null', () => {
     expect(normalizeToMonth(null)).toBeNull();
+  });
+
+  it('returns null for undefined', () => {
+    expect(normalizeToMonth(undefined as unknown as null)).toBeNull();
   });
 });
