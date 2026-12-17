@@ -87,3 +87,108 @@ describe('MonthsService.calculateAndUpdateTotals (characterization)', () => {
     expect(result.currentBalance).toBe(30000);
   });
 });
+
+describe('MonthsService.generateMonth (seeding)', () => {
+  const MONTH = new Date(2026, 11, 1);
+
+  function build(
+    expenses: any[],
+    incomes: any[],
+    estimates: {
+      expense?: Record<number, number>;
+      income?: Record<number, number>;
+    },
+  ) {
+    const repo = {
+      findOne: jest.fn().mockResolvedValue(null),
+      save: jest.fn().mockImplementation(async (m: Month) => m),
+    };
+    const incomesService = {
+      getIncomesByMonth: jest.fn().mockResolvedValue(incomes),
+    };
+    const expensesService = {
+      getExpensesByMonth: jest.fn().mockResolvedValue(expenses),
+    };
+    const estimator = {
+      estimateExpense: jest.fn(async (id: number) => ({
+        amount: estimates.expense?.[id],
+      })),
+      estimateIncome: jest.fn(async (id: number) => ({
+        amount: estimates.income?.[id],
+      })),
+    };
+    const service = new MonthsService(
+      repo as any,
+      incomesService as any,
+      expensesService as any,
+    );
+    // property-injected so the pinned characterization suite keeps its
+    // three-argument construction untouched
+    Object.assign(service, { estimatorService: estimator });
+    return { service, estimator };
+  }
+
+  it('seeds an expense from the estimator, not the template amount', async () => {
+    const { service, estimator } = build(
+      [{ id: 1, amount: 1000000, creditCardId: null }],
+      [],
+      { expense: { 1: 4343921 } },
+    );
+    const month = await service.generateMonth(
+      '2026-12-01' as unknown as Date,
+      7,
+    );
+    expect(month.monthExpenses[0].amount).toBe(4343921);
+    expect(estimator.estimateExpense).toHaveBeenCalledWith(1, MONTH, 7);
+  });
+
+  it('seeds an income from the estimator with the user id', async () => {
+    const { service, estimator } = build([], [{ id: 3, amount: 5000000 }], {
+      income: { 3: 5200000 },
+    });
+    const month = await service.generateMonth(
+      '2026-12-01' as unknown as Date,
+      7,
+    );
+    expect(month.monthIncomes[0].amount).toBe(5200000);
+    expect(estimator.estimateIncome).toHaveBeenCalledWith(3, MONTH, 7);
+  });
+
+  it('keeps paid and received false', async () => {
+    const { service } = build(
+      [{ id: 1, amount: 10, creditCardId: null }],
+      [{ id: 3, amount: 20 }],
+      { expense: { 1: 10 }, income: { 3: 20 } },
+    );
+    const month = await service.generateMonth(
+      '2026-12-01' as unknown as Date,
+      7,
+    );
+    expect(month.monthExpenses[0].paid).toBe(false);
+    expect(month.monthIncomes[0].received).toBe(false);
+  });
+
+  it('seeds the card link from the expense template', async () => {
+    const { service } = build([{ id: 1, amount: 10, creditCardId: 2 }], [], {
+      expense: { 1: 10 },
+    });
+    const month = await service.generateMonth(
+      '2026-12-01' as unknown as Date,
+      7,
+    );
+    expect(month.monthExpenses[0].creditCardId).toBe(2);
+    expect(month.monthExpenses[0].creditCard).toBe(true);
+  });
+
+  it('is not a card line when the expense has no card', async () => {
+    const { service } = build([{ id: 1, amount: 10, creditCardId: null }], [], {
+      expense: { 1: 10 },
+    });
+    const month = await service.generateMonth(
+      '2026-12-01' as unknown as Date,
+      7,
+    );
+    expect(month.monthExpenses[0].creditCard).toBe(false);
+    expect(month.monthExpenses[0].creditCardId).toBeNull();
+  });
+});

@@ -1,5 +1,6 @@
 import {
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,6 +9,7 @@ import { MonthExpense } from 'src/database/entities/month-expense.entity';
 import { MonthIncome } from 'src/database/entities/month-income.entity';
 import { Month } from 'src/database/entities/month.entity';
 import { MonthStatus } from 'src/enums/month-status.enum';
+import { EstimatorService } from 'src/estimator/estimator.service';
 import { ExpensesService } from 'src/expenses/expenses.service';
 import { IncomesService } from 'src/incomes/incomes.service';
 import { sumExpenseLines } from 'src/utils/cash-rule.util';
@@ -23,6 +25,11 @@ export class MonthsService {
     private readonly incomesService: IncomesService,
     private readonly expensesService: ExpensesService,
   ) {}
+
+  // Property-injected (not a constructor argument) so the characterization
+  // suite, which builds this service positionally, stays untouched.
+  @Inject(EstimatorService)
+  private readonly estimatorService: EstimatorService;
 
   findById(id: number, userId: number) {
     return this.monthRepository.findOne({
@@ -70,13 +77,20 @@ export class MonthsService {
 
   private async getMonthRecurringIncomes(month: Date, userId: number) {
     const incomes = await this.incomesService.getIncomesByMonth(month, userId);
-    return incomes.map((income) => {
-      const monthIncome = new MonthIncome();
-      monthIncome.income = income;
-      monthIncome.amount = income.amount;
-      monthIncome.received = false;
-      return monthIncome;
-    });
+    return Promise.all(
+      incomes.map(async (income) => {
+        const estimate = await this.estimatorService.estimateIncome(
+          income.id,
+          month,
+          userId,
+        );
+        const monthIncome = new MonthIncome();
+        monthIncome.income = income;
+        monthIncome.amount = estimate.amount;
+        monthIncome.received = false;
+        return monthIncome;
+      }),
+    );
   }
 
   private async getMonthRecurringExpenses(month: Date, userId: number) {
@@ -84,14 +98,22 @@ export class MonthsService {
       month,
       userId,
     );
-    return expenses.map((expense) => {
-      const monthExpense = new MonthExpense();
-      monthExpense.expense = expense;
-      monthExpense.amount = expense.amount;
-      monthExpense.paid = false;
-      monthExpense.creditCard = false;
-      return monthExpense;
-    });
+    return Promise.all(
+      expenses.map(async (expense) => {
+        const estimate = await this.estimatorService.estimateExpense(
+          expense.id,
+          month,
+          userId,
+        );
+        const monthExpense = new MonthExpense();
+        monthExpense.expense = expense;
+        monthExpense.amount = estimate.amount;
+        monthExpense.paid = false;
+        monthExpense.creditCardId = expense.creditCardId ?? null;
+        monthExpense.creditCard = expense.creditCardId != null;
+        return monthExpense;
+      }),
+    );
   }
 
   async addExpenseById(monthId: number, expenseId: number, userId: number) {
