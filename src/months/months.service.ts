@@ -30,14 +30,22 @@ export class MonthsService {
     });
   }
 
+  private normalizeToFirstOfMonth(date: Date | string): Date {
+    const str = String(date);
+    const [year, month] = str.split('-').map(Number);
+    return new Date(year, month - 1, 1);
+  }
+
   findByDate(date: Date, userId: number) {
+    const normalized = this.normalizeToFirstOfMonth(date);
     return this.monthRepository.findOneOrFail({
-      where: { month: date, userId },
+      where: { month: normalized, userId },
       relations: ['monthExpenses.expense', 'monthIncomes.income'],
     });
   }
 
   async generateMonth(month: Date, userId: number) {
+    month = this.normalizeToFirstOfMonth(month);
     const exists = await this.monthRepository.findOne({
       where: { month, userId },
     });
