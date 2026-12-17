@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Month } from 'src/database/entities/month.entity';
 import { EstimatorModule } from 'src/estimator/estimator.module';
 import { ExpensesModule } from 'src/expenses/expenses.module';
@@ -11,7 +12,7 @@ import { BudgetService } from './budget.service';
 // the month does not exist, which is exactly the question asked here.
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Month]),
+    TypeOrmModule.forFeature([Month, CreditCard]),
     ExpensesModule,
     IncomesModule,
     EstimatorModule,

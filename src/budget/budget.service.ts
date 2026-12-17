@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Month } from 'src/database/entities/month.entity';
 import { Estimate, EstimatorService } from 'src/estimator/estimator.service';
 import { ExpensesService } from 'src/expenses/expenses.service';
@@ -11,7 +12,8 @@ import {
   cashOutflow,
   sumExpenseLines,
 } from 'src/utils/cash-rule.util';
-import { BudgetLine, BudgetMonthDTO } from './dto/budget.dto';
+import { paymentMonthForCharge } from 'src/utils/billing-cycle.util';
+import { BudgetLine, BudgetMonthDTO, CardPaymentDTO } from './dto/budget.dto';
 
 // What actually happened (or is booked) is a fact, not an estimate.
 const fixedEstimate = (amount: number): Estimate => ({
@@ -29,6 +31,8 @@ const sum = (lines: BudgetLine[]) =>
 export class BudgetService {
   constructor(
     @InjectRepository(Month) private readonly months: Repository<Month>,
+    @InjectRepository(CreditCard)
+    private readonly creditCards: Repository<CreditCard>,
     private readonly expensesService: ExpensesService,
     private readonly incomesService: IncomesService,
     private readonly estimator: EstimatorService,
@@ -64,6 +68,10 @@ export class BudgetService {
       totalExpenses: totals.totalExpenses,
       cashOutflow: outflow,
       freeAmount: totalIncomes - outflow,
+      cardPayments:
+        source === 'proyectado'
+          ? await this.projectCardPayments(target, userId)
+          : [],
     };
   }
 
@@ -154,6 +162,109 @@ export class BudgetService {
     }
 
     return { source: 'proyectado' as const, incomes, expenses, cashLines };
+  }
+
+  // A charge made in month C lands in the payment of C+1 (it falls on or
+  // before the closing day) or C+2, so the declared charges of `target` can
+  // only come from the two months before it.
+  //
+  // Only for projected months: a real month already holds what was booked,
+  // and rebuilding charge dates for it would need the templates it ignores.
+  private async projectCardPayments(
+    target: Date,
+    userId: number,
+  ): Promise<CardPaymentDTO[]> {
+    const cards = await this.creditCards.find({ where: { userId } });
+    if (cards.length === 0) return [];
+
+    const year = target.getFullYear();
+    const month = target.getMonth();
+    const [inMonth, chargedLastMonth, chargedTwoMonthsAgo] = await Promise.all(
+      [0, 1, 2].map((back) =>
+        this.expensesService.getExpensesByMonth(
+          new Date(year, month - back, 1),
+          userId,
+        ),
+      ),
+    );
+
+    // Expense.paymentForCreditCardId marks the expense that IS a card's
+    // monthly payment; Expense.creditCardId marks one charged TO the card.
+    const paymentLines = inMonth.filter(
+      (e) => e.projectable && e.paymentForCreditCardId != null,
+    );
+
+    const result: CardPaymentDTO[] = [];
+    for (const card of cards) {
+      let baseline = 0;
+      for (const line of paymentLines) {
+        if (line.paymentForCreditCardId !== card.id) continue;
+        const est = await this.estimator.estimateExpense(
+          line.id,
+          target,
+          userId,
+        );
+        baseline += est.amount;
+      }
+
+      const declared: BudgetLine[] = [];
+      // paymentMonthForCharge throws on a bad closingDay; a card with one
+      // keeps its baseline and simply declares nothing.
+      const closingOk =
+        Number.isInteger(card.closingDay) && card.closingDay >= 1;
+      if (closingOk) {
+        const batches = [
+          { back: 2, expenses: chargedTwoMonthsAgo },
+          { back: 1, expenses: chargedLastMonth },
+        ];
+        for (const { back, expenses } of batches) {
+          const chargeMonth = new Date(year, month - back, 1);
+          for (const expense of expenses) {
+            if (!expense.projectable) continue;
+            if (expense.paymentForCreditCardId != null) continue;
+            if (expense.creditCardId !== card.id) continue;
+            // dueDay can exceed the month's length and new Date(y, m, 31)
+            // would roll into the next month, shifting the payment month.
+            const lastDay = new Date(
+              chargeMonth.getFullYear(),
+              chargeMonth.getMonth() + 1,
+              0,
+            ).getDate();
+            const chargeDate = new Date(
+              chargeMonth.getFullYear(),
+              chargeMonth.getMonth(),
+              Math.min(expense.dueDay, lastDay),
+            );
+            const paidIn = paymentMonthForCharge(chargeDate, card.closingDay);
+            if (paidIn.getFullYear() !== year || paidIn.getMonth() !== month) {
+              continue;
+            }
+            declared.push({
+              id: expense.id,
+              name: expense.name,
+              estimate: await this.estimator.estimateExpense(
+                expense.id,
+                chargeMonth,
+                userId,
+              ),
+              creditCardId: card.id,
+            });
+          }
+        }
+      }
+
+      if (baseline === 0 && declared.length === 0) continue;
+      result.push({
+        creditCardId: card.id,
+        name: card.name,
+        // Declared is a floor, not an addend: the baseline already contains
+        // past charges of the same kind (e.g. last year's SOAT).
+        amount: Math.max(baseline, sum(declared)),
+        baseline,
+        declared,
+      });
+    }
+    return result;
   }
 
   private async projectIncome(

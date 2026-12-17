@@ -61,4 +61,8 @@ export class CreateExpenseDTO {
   @IsOptional()
   @IsInt()
   creditCardId: number;
+
+  @IsOptional()
+  @IsInt()
+  paymentForCreditCardId: number;
 }

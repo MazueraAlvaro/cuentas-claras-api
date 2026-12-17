@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Month } from 'src/database/entities/month.entity';
 import { EstimatorService } from 'src/estimator/estimator.service';
 import { ExpensesService } from 'src/expenses/expenses.service';
@@ -43,15 +44,17 @@ const incomeTpl = (over: Record<string, unknown> = {}) => ({
 describe('BudgetService', () => {
   let service: BudgetService;
   const months = { findOne: jest.fn() };
+  const creditCards = { find: jest.fn() };
   const expensesService = { getExpensesByMonth: jest.fn() };
   const incomesService = { getIncomesByMonth: jest.fn() };
   const estimator = { estimateExpense: jest.fn(), estimateIncome: jest.fn() };
 
   beforeEach(async () => {
-    [months, expensesService, incomesService, estimator].forEach((m) =>
-      Object.values(m).forEach((fn) => fn.mockReset()),
+    [months, creditCards, expensesService, incomesService, estimator].forEach(
+      (m) => Object.values(m).forEach((fn) => fn.mockReset()),
     );
     months.findOne.mockResolvedValue(null);
+    creditCards.find.mockResolvedValue([]);
     expensesService.getExpensesByMonth.mockResolvedValue([]);
     incomesService.getIncomesByMonth.mockResolvedValue([]);
     estimator.estimateExpense.mockImplementation(async (id: number) =>
@@ -65,6 +68,7 @@ describe('BudgetService', () => {
       providers: [
         BudgetService,
         { provide: getRepositoryToken(Month), useValue: months },
+        { provide: getRepositoryToken(CreditCard), useValue: creditCards },
         { provide: ExpensesService, useValue: expensesService },
         { provide: IncomesService, useValue: incomesService },
         { provide: EstimatorService, useValue: estimator },
@@ -307,6 +311,171 @@ describe('BudgetService', () => {
       totalExpenses: 0,
       cashOutflow: 0,
       freeAmount: 0,
+      cardPayments: [],
+    });
+  });
+
+  describe('card payment rollup (§7.5-bis)', () => {
+    const CARD = { id: 1, name: 'VISA BdO', closingDay: 15 };
+    // The expense that IS the card's monthly payment (not charged to it).
+    const paymentLine = expenseTpl({
+      id: 5,
+      name: 'TC BdO VISA',
+      paymentForCreditCardId: 1,
+    });
+    const soat = (over: Record<string, unknown> = {}) =>
+      expenseTpl({
+        id: 2,
+        name: 'SOAT',
+        frequency: Frequency.ANNUAL,
+        anchorMonth: 3,
+        creditCardId: 1,
+        dueDay: 10,
+        ...over,
+      });
+
+    // Real ExpensesService filters by occursInMonth; emulate with a table
+    // keyed by "year-monthIndex".
+    const givenTemplates = (byMonth: Record<string, unknown[]>) =>
+      expensesService.getExpensesByMonth.mockImplementation(
+        async (d: Date) => byMonth[`${d.getFullYear()}-${d.getMonth()}`] ?? [],
+      );
+    const givenEstimates = (byId: Record<number, number>) =>
+      estimator.estimateExpense.mockImplementation(async (id: number) =>
+        estimate(byId[id] ?? 0),
+      );
+
+    beforeEach(() => creditCards.find.mockResolvedValue([CARD]));
+
+    it('keeps the baseline and still lists declared when declared is lower', async () => {
+      givenTemplates({ '2027-3': [paymentLine], '2027-2': [soat()] });
+      givenEstimates({ 5: 4_000_000, 2: 2_000_000 });
+
+      const result = await service.getMonth(2027, 4, USER_ID);
+
+      expect(result.cardPayments).toHaveLength(1);
+      const [card] = result.cardPayments;
+      expect(card.creditCardId).toBe(1);
+      expect(card.name).toBe('VISA BdO');
+      expect(card.baseline).toBe(4_000_000);
+      expect(card.amount).toBe(4_000_000);
+      expect(card.declared.map((l) => l.id)).toEqual([2]);
+      expect(card.declared[0].estimate.amount).toBe(2_000_000);
+    });
+
+    it('raises amount to the declared sum when it exceeds the baseline (floor, not addend)', async () => {
+      givenTemplates({ '2027-3': [paymentLine], '2027-2': [soat()] });
+      givenEstimates({ 5: 4_000_000, 2: 5_000_000 });
+
+      const [card] = (await service.getMonth(2027, 4, USER_ID)).cardPayments;
+
+      expect(card.amount).toBe(5_000_000);
+      expect(card.amount).not.toBe(9_000_000);
+    });
+
+    it('puts a March SOAT (closing 15, dueDay 10) in the April payment, not March', async () => {
+      givenTemplates({
+        '2027-2': [soat()],
+        '2027-3': [paymentLine],
+      });
+      givenEstimates({ 5: 4_000_000, 2: 2_000_000 });
+
+      const april = await service.getMonth(2027, 4, USER_ID);
+      const march = await service.getMonth(2027, 3, USER_ID);
+
+      expect(april.cardPayments[0].declared.map((l) => l.id)).toEqual([2]);
+      expect(march.cardPayments.flatMap((c) => c.declared)).toEqual([]);
+    });
+
+    it('with nothing declared, amount equals the baseline and declared is empty', async () => {
+      givenTemplates({ '2027-3': [paymentLine] });
+      givenEstimates({ 5: 4_000_000 });
+
+      const [card] = (await service.getMonth(2027, 4, USER_ID)).cardPayments;
+
+      expect(card.amount).toBe(4_000_000);
+      expect(card.baseline).toBe(4_000_000);
+      expect(card.declared).toEqual([]);
+    });
+
+    it('uses baseline 0 when no expense is tagged as the payment of the card', async () => {
+      givenTemplates({ '2027-2': [soat()] });
+      givenEstimates({ 2: 2_000_000 });
+
+      const [card] = (await service.getMonth(2027, 4, USER_ID)).cardPayments;
+
+      expect(card.baseline).toBe(0);
+      expect(card.amount).toBe(2_000_000);
+      expect(card.declared.map((l) => l.id)).toEqual([2]);
+    });
+
+    it('does not confuse the payment line (paymentForCreditCardId) with a charge (creditCardId)', async () => {
+      // A payment line must never be declared into its own card's payment,
+      // and an expense only charged to the card is not its payment line.
+      givenTemplates({
+        '2027-3': [paymentLine, expenseTpl({ id: 6, creditCardId: 1 })],
+        '2027-2': [paymentLine],
+      });
+      givenEstimates({ 5: 4_000_000, 6: 777 });
+
+      const [card] = (await service.getMonth(2027, 4, USER_ID)).cardPayments;
+
+      expect(card.baseline).toBe(4_000_000);
+      expect(card.declared).toEqual([]);
+    });
+
+    it('clamps dueDay to the month length: Feb 31 is Feb 28 and is paid in March, not April', async () => {
+      // Closing 28. Without the clamp new Date(2027, 1, 31) rolls to Mar 3,
+      // which closes on Mar 28 and would be paid in April.
+      creditCards.find.mockResolvedValue([{ ...CARD, closingDay: 28 }]);
+      const feb = expenseTpl({
+        id: 3,
+        name: 'Seguro',
+        creditCardId: 1,
+        dueDay: 31,
+      });
+      givenTemplates({ '2027-1': [feb] });
+      givenEstimates({ 3: 100 });
+
+      const march = await service.getMonth(2027, 3, USER_ID);
+      const april = await service.getMonth(2027, 4, USER_ID);
+
+      expect(march.cardPayments[0].declared.map((l) => l.id)).toEqual([3]);
+      expect(april.cardPayments.flatMap((c) => c.declared)).toEqual([]);
+    });
+
+    it('ignores non-projectable charges and charges on other cards', async () => {
+      givenTemplates({
+        '2027-2': [
+          soat({ projectable: false }),
+          soat({ id: 4, creditCardId: 9 }),
+        ],
+        '2027-3': [paymentLine],
+      });
+      givenEstimates({ 5: 4_000_000, 2: 1, 4: 2 });
+
+      const [card] = (await service.getMonth(2027, 4, USER_ID)).cardPayments;
+
+      expect(card.declared).toEqual([]);
+    });
+
+    it('skips the charge mapping for a card with an invalid closingDay instead of throwing', async () => {
+      creditCards.find.mockResolvedValue([{ ...CARD, closingDay: 0 }]);
+      givenTemplates({ '2027-3': [paymentLine], '2027-2': [soat()] });
+      givenEstimates({ 5: 4_000_000, 2: 2_000_000 });
+
+      const [card] = (await service.getMonth(2027, 4, USER_ID)).cardPayments;
+
+      expect(card.declared).toEqual([]);
+      expect(card.amount).toBe(4_000_000);
+    });
+
+    it('scopes the card lookup to the user', async () => {
+      await service.getMonth(2027, 4, USER_ID);
+
+      expect(creditCards.find).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: USER_ID } }),
+      );
     });
   });
 });

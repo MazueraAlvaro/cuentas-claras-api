@@ -3,6 +3,7 @@ import {
   Column,
   PrimaryGeneratedColumn,
   ManyToOne,
+  JoinColumn,
   JoinTable,
   OneToMany,
 } from 'typeorm';
@@ -57,6 +58,15 @@ export class Expense {
 
   @ManyToOne(() => CreditCard)
   creditCard: CreditCard;
+
+  // This expense IS the monthly payment of that card (distinct from
+  // creditCardId, which means "charged to that card").
+  @Column({ nullable: true })
+  paymentForCreditCardId: number;
+
+  @ManyToOne(() => CreditCard)
+  @JoinColumn({ name: 'paymentForCreditCardId' })
+  paymentForCreditCard: CreditCard;
 
   @Column({ type: 'date', nullable: true })
   startAt: Date;

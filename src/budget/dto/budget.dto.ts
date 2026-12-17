@@ -7,6 +7,17 @@ export interface BudgetLine {
   creditCardId: number | null;
 }
 
+// What a card's statement payment is expected to be in a month. `declared`
+// is a floor on `amount`, never an addend: the historical `baseline` already
+// contains past years' charges of the same kind.
+export interface CardPaymentDTO {
+  creditCardId: number;
+  name: string;
+  amount: number;
+  baseline: number;
+  declared: BudgetLine[];
+}
+
 export interface BudgetMonthDTO {
   year: number;
   month: number; // 1-based
@@ -17,4 +28,5 @@ export interface BudgetMonthDTO {
   totalExpenses: number;
   cashOutflow: number;
   freeAmount: number;
+  cardPayments: CardPaymentDTO[];
 }
