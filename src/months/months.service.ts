@@ -10,6 +10,7 @@ import { Month } from 'src/database/entities/month.entity';
 import { MonthStatus } from 'src/enums/month-status.enum';
 import { ExpensesService } from 'src/expenses/expenses.service';
 import { IncomesService } from 'src/incomes/incomes.service';
+import { sumExpenseLines } from 'src/utils/cash-rule.util';
 import { Repository } from 'typeorm';
 import { UpdateMonthExpenseDTO } from './dto/month-expense-update.dto';
 import { UpdateMonthIncomeDTO } from './dto/month-income-update.dto';
@@ -255,22 +256,9 @@ export class MonthsService {
 
   private calculateAndUpdateTotals(month: Month) {
     const totals = {
-      totalExpenses: 0,
-      totalExpensesCreditCard: 0,
+      ...sumExpenseLines(month.monthExpenses),
       totalIncomes: 0,
-      totalUnpaid: 0,
-      totalUnpaidCreditCard: 0,
     };
-    month.monthExpenses.reduce((totals, monthExpense) => {
-      totals.totalExpenses += monthExpense.amount;
-      totals.totalExpensesCreditCard += monthExpense.creditCard
-        ? monthExpense.amount
-        : 0;
-      totals.totalUnpaid += monthExpense.paid ? 0 : monthExpense.amount;
-      totals.totalUnpaidCreditCard +=
-        !monthExpense.paid && monthExpense.creditCard ? monthExpense.amount : 0;
-      return totals;
-    }, totals);
     month.monthIncomes.reduce((totals, monthIncome) => {
       totals.totalIncomes += monthIncome.received ? monthIncome.amount : 0;
       return totals;
