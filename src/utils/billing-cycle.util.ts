@@ -5,6 +5,21 @@
 const daysInMonth = (year: number, month: number): number =>
   new Date(year, month + 1, 0).getDate();
 
+export const isValidClosingDay = (closingDay: number): boolean =>
+  Number.isInteger(closingDay) && closingDay >= 1;
+
+/**
+ * The charge date of an expense due on `dueDay` in `chargeMonth` (any day of
+ * that month). A dueDay past the month's length is clamped to its last day:
+ * new Date(y, m, 31) would roll into the next month and shift the payment
+ * month by one.
+ */
+export function chargeDateFor(chargeMonth: Date, dueDay: number): Date {
+  const year = chargeMonth.getFullYear();
+  const month = chargeMonth.getMonth();
+  return new Date(year, month, Math.min(dueDay, daysInMonth(year, month)));
+}
+
 /**
  * Returns the first day of the month in which the statement containing a card
  * charge is paid. The charge lands in the statement that closes on the first
@@ -19,7 +34,7 @@ export function paymentMonthForCharge(
   chargeDate: Date,
   closingDay: number,
 ): Date {
-  if (!Number.isInteger(closingDay) || closingDay < 1) {
+  if (!isValidClosingDay(closingDay)) {
     throw new RangeError(
       `closingDay must be an integer >= 1, received ${closingDay}`,
     );

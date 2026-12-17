@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
@@ -12,7 +12,11 @@ import {
   cashOutflow,
   sumExpenseLines,
 } from 'src/utils/cash-rule.util';
-import { paymentMonthForCharge } from 'src/utils/billing-cycle.util';
+import {
+  chargeDateFor,
+  isValidClosingDay,
+  paymentMonthForCharge,
+} from 'src/utils/billing-cycle.util';
 import { BudgetLine, BudgetMonthDTO, CardPaymentDTO } from './dto/budget.dto';
 
 // What actually happened (or is booked) is a fact, not an estimate.
@@ -29,6 +33,8 @@ const sum = (lines: BudgetLine[]) =>
 
 @Injectable()
 export class BudgetService {
+  private readonly logger = new Logger(BudgetService.name);
+
   constructor(
     @InjectRepository(Month) private readonly months: Repository<Month>,
     @InjectRepository(CreditCard)
@@ -210,9 +216,11 @@ export class BudgetService {
       const declared: BudgetLine[] = [];
       // paymentMonthForCharge throws on a bad closingDay; a card with one
       // keeps its baseline and simply declares nothing.
-      const closingOk =
-        Number.isInteger(card.closingDay) && card.closingDay >= 1;
-      if (closingOk) {
+      if (!isValidClosingDay(card.closingDay)) {
+        this.logger.warn(
+          `Credit card ${card.id} has invalid closingDay ${card.closingDay}; its declared charges are not mapped`,
+        );
+      } else {
         const batches = [
           { back: 2, expenses: chargedTwoMonthsAgo },
           { back: 1, expenses: chargedLastMonth },
@@ -223,18 +231,7 @@ export class BudgetService {
             if (!expense.projectable) continue;
             if (expense.paymentForCreditCardId != null) continue;
             if (expense.creditCardId !== card.id) continue;
-            // dueDay can exceed the month's length and new Date(y, m, 31)
-            // would roll into the next month, shifting the payment month.
-            const lastDay = new Date(
-              chargeMonth.getFullYear(),
-              chargeMonth.getMonth() + 1,
-              0,
-            ).getDate();
-            const chargeDate = new Date(
-              chargeMonth.getFullYear(),
-              chargeMonth.getMonth(),
-              Math.min(expense.dueDay, lastDay),
-            );
+            const chargeDate = chargeDateFor(chargeMonth, expense.dueDay);
             const paidIn = paymentMonthForCharge(chargeDate, card.closingDay);
             if (paidIn.getFullYear() !== year || paidIn.getMonth() !== month) {
               continue;

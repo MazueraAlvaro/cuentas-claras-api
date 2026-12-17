@@ -1,4 +1,8 @@
-import { paymentMonthForCharge } from './billing-cycle.util';
+import {
+  chargeDateFor,
+  isValidClosingDay,
+  paymentMonthForCharge,
+} from './billing-cycle.util';
 
 describe('paymentMonthForCharge', () => {
   const ymd = (date: Date) => [
@@ -77,5 +81,26 @@ describe('paymentMonthForCharge', () => {
         paymentMonthForCharge(new Date(2027, 2, 10), closingDay),
       ).toThrow(RangeError);
     },
+  );
+});
+
+describe('chargeDateFor', () => {
+  it('uses the dueDay inside the month', () => {
+    const d = chargeDateFor(new Date(2027, 2, 1), 10);
+    expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([2027, 2, 10]);
+  });
+
+  it('clamps a dueDay past the month length instead of rolling over', () => {
+    const d = chargeDateFor(new Date(2027, 1, 1), 31);
+    expect([d.getFullYear(), d.getMonth(), d.getDate()]).toEqual([2027, 1, 28]);
+  });
+});
+
+describe('isValidClosingDay', () => {
+  it.each([1, 15, 31])('accepts %p', (v) =>
+    expect(isValidClosingDay(v)).toBe(true),
+  );
+  it.each([0, -1, 1.5, NaN])('rejects %p', (v) =>
+    expect(isValidClosingDay(v)).toBe(false),
   );
 });

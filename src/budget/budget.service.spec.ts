@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
@@ -442,6 +443,53 @@ describe('BudgetService', () => {
 
       expect(march.cardPayments[0].declared.map((l) => l.id)).toEqual([3]);
       expect(april.cardPayments.flatMap((c) => c.declared)).toEqual([]);
+    });
+
+    it('puts a charge made after the closing day two months out: March dueDay 20, closing 15 is paid in May', async () => {
+      givenTemplates({
+        '2027-2': [soat({ dueDay: 20 })],
+        '2027-4': [paymentLine],
+      });
+      givenEstimates({ 5: 4_000_000, 2: 2_000_000 });
+
+      const march = await service.getMonth(2027, 3, USER_ID);
+      const april = await service.getMonth(2027, 4, USER_ID);
+      const may = await service.getMonth(2027, 5, USER_ID);
+
+      expect(march.cardPayments.flatMap((c) => c.declared)).toEqual([]);
+      expect(april.cardPayments.flatMap((c) => c.declared)).toEqual([]);
+      expect(may.cardPayments[0].declared.map((l) => l.id)).toEqual([2]);
+    });
+
+    it('crosses the year boundary: Nov and Dec 2026 charges are paid in January 2027', async () => {
+      givenTemplates({
+        '2026-10': [soat({ id: 2, dueDay: 20 })], // after closing -> Jan
+        '2026-11': [soat({ id: 3, dueDay: 10 })], // before closing -> Jan
+        '2027-0': [paymentLine],
+      });
+      givenEstimates({ 5: 4_000_000, 2: 100, 3: 200 });
+
+      const jan = await service.getMonth(2027, 1, USER_ID);
+      const feb = await service.getMonth(2027, 2, USER_ID);
+
+      expect(jan.cardPayments[0].declared.map((l) => l.id).sort()).toEqual([
+        2, 3,
+      ]);
+      expect(feb.cardPayments.flatMap((c) => c.declared)).toEqual([]);
+    });
+
+    it('warns with the card id when closingDay is invalid', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      creditCards.find.mockResolvedValue([{ ...CARD, closingDay: 0 }]);
+      givenTemplates({ '2027-3': [paymentLine] });
+      givenEstimates({ 5: 4_000_000 });
+
+      await service.getMonth(2027, 4, USER_ID);
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('card 1'));
+      warn.mockRestore();
     });
 
     it('ignores non-projectable charges and charges on other cards', async () => {
