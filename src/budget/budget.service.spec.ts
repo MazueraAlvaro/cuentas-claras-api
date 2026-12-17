@@ -486,10 +486,13 @@ describe('BudgetService', () => {
       givenTemplates({ '2027-3': [paymentLine] });
       givenEstimates({ 5: 4_000_000 });
 
-      await service.getMonth(2027, 4, USER_ID);
+      try {
+        await service.getMonth(2027, 4, USER_ID);
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('card 1'));
-      warn.mockRestore();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('card 1'));
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('ignores non-projectable charges and charges on other cards', async () => {
@@ -617,6 +620,35 @@ describe('BudgetService', () => {
       expect(result.months[0].runningBalance).toBe(-5000);
     });
 
+    it('blends real rows with projected incomes when the previous December is still OPEN', async () => {
+      const openDecember = {
+        id: 98,
+        status: MonthStatus.OPEN,
+        monthExpenses: [
+          {
+            amount: 1000,
+            paid: false,
+            creditCard: false,
+            creditCardId: null,
+            expenseId: 1,
+            expense: { id: 1, name: 'Arriendo' },
+          },
+        ],
+        monthIncomes: [],
+      };
+      months.findOne.mockImplementation(async ({ where }) =>
+        where.month.getFullYear() === 2026 && where.month.getMonth() === 11
+          ? openDecember
+          : null,
+      );
+      incomesService.getIncomesByMonth.mockResolvedValue([incomeTpl()]);
+
+      const result = await service.getYear(2027, USER_ID);
+
+      // 5000 projected salary (no row yet) - 1000 booked expense.
+      expect(result.openingBalance).toBe(4000);
+    });
+
     it('projects a fully future year as twelve proyectado months without error', async () => {
       const result = await service.getYear(2030, USER_ID);
 
@@ -654,7 +686,8 @@ describe('BudgetService', () => {
       const calls =
         estimator.estimateExpense.mock.calls.length +
         estimator.estimateIncome.mock.calls.length;
-      console.log(`ESTIMATOR_CALLS_PER_YEAR=${calls}`);
+      // Pins the MEASURED call pattern (one estimate per line per month), not
+      // a requirement: an estimator optimization may legitimately change it.
       expect(calls).toBe(12 * 22);
     });
   });

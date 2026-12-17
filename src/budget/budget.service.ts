@@ -110,13 +110,18 @@ export class BudgetService {
     };
   }
 
-  // Previous December's real close: freeAmount recomputed from its lines via
-  // the shared cash rule (incomes - cashOutflow), never Month.currentBalance,
-  // which is floored at zero and would erase a deficit. 0 if it doesn't exist.
+  // Closing position of the previous December: freeAmount recomputed via the
+  // shared cash rule (incomes - cashOutflow), never Month.currentBalance,
+  // which is floored at zero and would erase a deficit. While that December
+  // is still OPEN this blends its real rows with projected incomes. 0 if it
+  // doesn't exist.
   private async openingBalanceFor(
     year: number,
     userId: number,
   ): Promise<number> {
+    // Second read of December (getMonth loads it again with relations): the
+    // cheap existence check lets a missing month return 0 instead of letting
+    // getMonth project one.
     const december = await this.months.findOne({
       where: { month: new Date(year - 1, 11, 1), userId },
     });
