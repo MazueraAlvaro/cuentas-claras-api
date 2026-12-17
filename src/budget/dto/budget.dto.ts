@@ -1,8 +1,10 @@
 import { Estimate } from 'src/estimator/estimator.service';
 
 export interface BudgetLine {
-  // The Expense/Income id, or 0 for the line the budget synthesizes when a
-  // card has declared charges but no expense declared as its payment.
+  // The Expense/Income id. Negative for the line the budget synthesizes when
+  // a card has declared charges but no expense declared as its payment: that
+  // line carries `-creditCardId`, which is never a real id and stays distinct
+  // per card.
   id: number;
   name: string;
   estimate: Estimate;

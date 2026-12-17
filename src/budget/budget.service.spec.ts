@@ -301,7 +301,14 @@ describe('BudgetService', () => {
     expect(result.totalIncomes).toBe(5000);
   });
 
-  it('leaves a projectable:false expense row out of a real month', async () => {
+  // The asymmetry with the income guard above is deliberate and must stay.
+  // projectable governs PROJECTION into a month that has no row; a booked
+  // MonthExpense row is a fact — that expense, in that month, at that
+  // amount. Skipping it would hide money genuinely owed, lower cashOutflow
+  // and raise freeAmount: anti-goal 3 again, pointing the other way. The
+  // income side keeps its guard because Saldo is a carry-over artifact that
+  // double-counts by construction, which does not generalize to expenses.
+  it('counts a projectable:false expense row in a real month', async () => {
     months.findOne.mockResolvedValue({
       id: 1,
       status: MonthStatus.CLOSE,
@@ -328,9 +335,9 @@ describe('BudgetService', () => {
 
     const result = await service.getMonth(2026, 5, USER_ID);
 
-    expect(result.expenses.map((l) => l.id)).toEqual([1]);
-    expect(result.totalExpenses).toBe(900);
-    expect(result.cashOutflow).toBe(900);
+    expect(result.expenses.map((l) => l.id)).toEqual([1, 2]);
+    expect(result.totalExpenses).toBe(1300);
+    expect(result.cashOutflow).toBe(1300);
   });
 
   // A row whose Expense/Income relation did not load (the template was
@@ -690,7 +697,36 @@ describe('BudgetService', () => {
           // owner never declared the card's payment expense.
           expect(result.cashOutflow).toBe(2_000_000);
           expect(result.expenses.map((l) => l.name)).toContain('Pago VISA BdO');
+          // -creditCardId: never a real Expense id, distinct per card.
+          expect(result.expenses.map((l) => l.id)).toContain(-1);
           expect(warn).toHaveBeenCalledWith(expect.stringContaining('card 1'));
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it('gives two cards in that state distinct synthetic ids', async () => {
+        const warn = jest
+          .spyOn(Logger.prototype, 'warn')
+          .mockImplementation(() => undefined);
+        creditCards.find.mockResolvedValue([
+          CARD,
+          { id: 4, name: 'MASTER BdO', closingDay: 15 },
+        ]);
+        givenTemplates({
+          '2027-2': [soat(), soat({ id: 3, creditCardId: 4 })],
+        });
+        givenEstimates({ 2: 2_000_000, 3: 1_000_000 });
+
+        try {
+          const result = await service.getMonth(2027, 4, USER_ID);
+
+          expect(result.cardPayments.map((c) => c.amount)).toEqual([
+            2_000_000, 1_000_000,
+          ]);
+          const synthetic = result.expenses.filter((l) => l.id < 0);
+          expect(synthetic.map((l) => l.id)).toEqual([-1, -4]);
+          expect(result.cashOutflow).toBe(3_000_000);
         } finally {
           warn.mockRestore();
         }
@@ -802,6 +838,42 @@ describe('BudgetService', () => {
         expect(result.cardPayments[0].declared[0].estimate.amount).toBe(
           1_000_000,
         );
+      });
+
+      // Same ruling as the real-month expense line: a booked charge is a
+      // fact. Dropping it would lower the card's floor, so less of the
+      // payment would reach cashOutflow and freeAmount would rise.
+      it('declares a booked projectable:false charge', async () => {
+        givenMonths({
+          '2027-3': {
+            id: 1,
+            status: MonthStatus.OPEN,
+            monthExpenses: [paymentRow(1_000_000)],
+            monthIncomes: [],
+          },
+          '2027-2': {
+            id: 2,
+            status: MonthStatus.CLOSE,
+            monthExpenses: [
+              {
+                ...chargeRow(5_000_000),
+                expense: {
+                  id: 2,
+                  name: 'SOAT',
+                  dueDay: 10,
+                  projectable: false,
+                },
+              },
+            ],
+            monthIncomes: [],
+          },
+        });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        expect(result.cardPayments[0].declared.map((l) => l.id)).toEqual([2]);
+        expect(result.cardPayments[0].amount).toBe(5_000_000);
+        expect(result.cashOutflow).toBe(5_000_000);
       });
 
       it('keeps the card payment expense itself out of the declared charges', async () => {

@@ -33,15 +33,18 @@ const fixedEstimate = (amount: number): Estimate => ({
   volatile: false,
 });
 
-// §7.4-bis: projectable:false means "already counted somewhere else", which
-// is true of a real row too — income Saldo is last month's leftover typed by
-// hand, on top of a running balance that already carries it. Strict
-// `=== false` on purpose: a row whose relation did not load (deleted
-// template) must stay, because dropping real committed money would overstate
-// what is free.
+// §7.4-bis, and used on the INCOME side only. Income Saldo is last month's
+// leftover typed by hand, so even a real row for it double-counts a
+// carry-over the running balance already holds — the one case where
+// projectable:false has to apply to a booked row as well. It does not
+// generalize to expenses; see the comment in fromRealMonth.
+//
+// Strict `=== false` on purpose: a row whose relation did not load (deleted
+// template) must stay, because dropping real money would overstate what is
+// free.
 const isNotProjectable = (
-  template: { projectable?: boolean } | null | undefined,
-) => template?.projectable === false;
+  income: { projectable?: boolean } | null | undefined,
+) => income?.projectable === false;
 
 const sum = (lines: BudgetLine[]) =>
   lines.reduce((total, line) => total + line.estimate.amount, 0);
@@ -167,9 +170,18 @@ export class BudgetService {
     // Expenses come from the month's rows only, per §7.7: unlike incomes, an
     // expense template declared after the month was generated is deliberately
     // not added to an OPEN month. Do not "fix" this to match the income side.
+    //
+    // There is deliberately NO projectable guard here, and the asymmetry with
+    // the income loop below is the point. `projectable` governs PROJECTION
+    // into a month that has no row for the line; a booked MonthExpense row is
+    // a fact — that expense, in that month, at that amount. Skipping it would
+    // hide money genuinely owed, lower cashOutflow and raise freeAmount,
+    // which is anti-goal 3 pointing the other way. The income side keeps its
+    // guard because Saldo is a carry-over artifact that double-counts by
+    // construction (§7.4-bis says so outright), and that reason does not
+    // generalize to expenses. Do not restore the symmetry; a test pins this.
     const lines: ExpenseLine[] = [];
     for (const row of real.monthExpenses ?? []) {
-      if (isNotProjectable(row.expense)) continue;
       lines.push({
         budget: {
           id: row.expenseId,
@@ -357,12 +369,15 @@ export class BudgetService {
     });
 
     if (real) {
+      // No projectable guard, for the same reason as fromRealMonth: a booked
+      // charge is a fact, and dropping it would lower the card's floor, so
+      // less of the payment would reach cashOutflow. The template branch
+      // below does keep the guard — that one really is a projection.
       return (real.monthExpenses ?? [])
         .filter(
           (row) =>
             row.creditCardId != null &&
-            row.expense?.paymentForCreditCardId == null &&
-            !isNotProjectable(row.expense),
+            row.expense?.paymentForCreditCardId == null,
         )
         .map((row) => ({
           id: row.expenseId,
@@ -422,13 +437,15 @@ export class BudgetService {
         // Nothing to raise: the owner declared charges to this card but never
         // declared the expense that pays it. The money still leaves the
         // account, so a line is synthesized rather than let the payment
-        // vanish from cashOutflow. id 0 means "no Expense backs this line".
+        // vanish from cashOutflow. Its id is the negated card id: never a
+        // real Expense id (those are positive), and distinct per card, so two
+        // cards in this state do not collide in one response.
         this.logger.warn(
           `Credit card ${card.creditCardId} has declared charges of ${card.amount} but no expense declared as its payment; adding a synthetic cash line so the payment reaches cashOutflow`,
         );
         lines.push({
           budget: {
-            id: 0,
+            id: -card.creditCardId,
             name: `Pago ${card.name}`,
             estimate: fixedEstimate(card.amount),
             creditCardId: null,
