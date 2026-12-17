@@ -1,0 +1,75 @@
+import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { Income } from 'src/database/entities/income.entity';
+import { IncomeType } from 'src/database/entities/income-type.entity';
+import { Frequency } from 'src/enums/frequency.enum';
+import { IncomesService } from './incomes.service';
+
+const buildIncome = (overrides: Partial<Income> = {}): Income =>
+  ({
+    id: 1,
+    userId: 1,
+    amount: 500000,
+    isRecurring: true,
+    frequency: Frequency.MONTHLY,
+    anchorMonth: null,
+    startAt: new Date(2026, 0, 1),
+    endAt: null,
+    ...overrides,
+  }) as Income;
+
+describe('IncomesService.getIncomesByMonth', () => {
+  let service: IncomesService;
+  const incomesRepository = { find: jest.fn() };
+
+  beforeEach(async () => {
+    incomesRepository.find.mockReset();
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        IncomesService,
+        { provide: getRepositoryToken(Income), useValue: incomesRepository },
+        {
+          provide: getRepositoryToken(IncomeType),
+          useValue: { find: jest.fn() },
+        },
+      ],
+    }).compile();
+    service = moduleRef.get(IncomesService);
+  });
+
+  const salaryBonus = () =>
+    buildIncome({ frequency: Frequency.ANNUAL, anchorMonth: 3 });
+
+  it('excludes an annual income outside its anchor month', async () => {
+    incomesRepository.find.mockResolvedValue([salaryBonus()]);
+    const result = await service.getIncomesByMonth(new Date(2027, 3, 1), 1);
+    expect(result).toEqual([]);
+  });
+
+  it('includes an annual income in its anchor month', async () => {
+    const income = salaryBonus();
+    incomesRepository.find.mockResolvedValue([income]);
+    const result = await service.getIncomesByMonth(new Date(2027, 2, 1), 1);
+    expect(result).toEqual([income]);
+  });
+
+  it('includes a monthly income in any month within its range', async () => {
+    const income = buildIncome();
+    incomesRepository.find.mockResolvedValue([income]);
+    for (const month of [0, 5, 11]) {
+      const result = await service.getIncomesByMonth(
+        new Date(2027, month, 1),
+        1,
+      );
+      expect(result).toEqual([income]);
+    }
+  });
+
+  it('excludes a non-recurring income without startAt', async () => {
+    incomesRepository.find.mockResolvedValue([
+      buildIncome({ isRecurring: false, startAt: null as unknown as Date }),
+    ]);
+    const result = await service.getIncomesByMonth(new Date(2027, 2, 1), 1);
+    expect(result).toEqual([]);
+  });
+});

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Income } from 'src/database/entities/income.entity';
 import { IsNull, LessThanOrEqual, MoreThanOrEqual, Repository } from 'typeorm';
+import { occursInMonth } from 'src/utils/occurrence.util';
 import { UpdateIncomeDTO } from './dto/income-update.dto';
 import { CreateIncomeDTO } from './dto/income.dto';
 import { IncomeType } from 'src/database/entities/income-type.entity';
@@ -36,8 +37,10 @@ export class IncomesService {
     return this.incomesRepository.save({ ...income, ...updateIncomeDTO });
   }
 
-  getIncomesByMonth(month: Date, userId: number) {
-    return this.incomesRepository.find({
+  // The query only narrows candidates by userId and date range; the
+  // declared frequency is resolved in memory by occursInMonth.
+  async getIncomesByMonth(month: Date, userId: number): Promise<Income[]> {
+    const candidates = await this.incomesRepository.find({
       where: [
         {
           isRecurring: true,
@@ -53,6 +56,10 @@ export class IncomesService {
         },
       ],
     });
+    return candidates.filter(
+      (row) =>
+        row.isRecurring && row.startAt != null && occursInMonth(row, month),
+    );
   }
 
   findAllTypes() {

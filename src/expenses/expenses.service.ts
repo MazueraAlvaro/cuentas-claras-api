@@ -8,6 +8,7 @@ import {
   MoreThanOrEqual,
   Repository,
 } from 'typeorm';
+import { occursInMonth } from 'src/utils/occurrence.util';
 import { UpdateExpenseDTO } from './dto/expense-update.dto';
 import { CreateExpenseDTO } from './dto/expense.dto';
 import { ExpenseType } from 'src/database/entities/expense-type.entity';
@@ -42,8 +43,10 @@ export class ExpensesService {
     return this.expensesRepository.save({ ...expense, ...updateExpenseDTO });
   }
 
-  getExpensesByMonth(month: Date, userId: number) {
-    return this.expensesRepository.find({
+  // The query only narrows candidates by userId and date range; the
+  // declared frequency is resolved in memory by occursInMonth.
+  async getExpensesByMonth(month: Date, userId: number): Promise<Expense[]> {
+    const candidates = await this.expensesRepository.find({
       where: [
         {
           isRecurring: true,
@@ -59,6 +62,10 @@ export class ExpensesService {
         },
       ],
     });
+    return candidates.filter(
+      (row) =>
+        row.isRecurring && row.startAt != null && occursInMonth(row, month),
+    );
   }
 
   getExpensesHistory(
