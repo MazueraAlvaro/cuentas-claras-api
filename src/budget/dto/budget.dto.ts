@@ -1,6 +1,8 @@
 import { Estimate } from 'src/estimator/estimator.service';
 
 export interface BudgetLine {
+  // The Expense/Income id, or 0 for the line the budget synthesizes when a
+  // card has declared charges but no expense declared as its payment.
   id: number;
   name: string;
   estimate: Estimate;
@@ -9,7 +11,10 @@ export interface BudgetLine {
 
 // What a card's statement payment is expected to be in a month. `declared`
 // is a floor on `amount`, never an addend: the historical `baseline` already
-// contains past years' charges of the same kind.
+// contains past years' charges of the same kind. The floor also moves the
+// money: when it bites, the month's payment line is raised to `amount`, so
+// `amount` is already inside totalExpenses, cashOutflow and freeAmount and
+// must never be added to them again.
 export interface CardPaymentDTO {
   creditCardId: number;
   name: string;

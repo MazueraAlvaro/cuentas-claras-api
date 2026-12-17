@@ -35,15 +35,37 @@ const fixedEstimate = (amount: number): Estimate => ({
 
 // §7.4-bis: projectable:false means "already counted somewhere else", which
 // is true of a real row too — income Saldo is last month's leftover typed by
-// hand, on top of a running balance that already carries it. Strict `=== false`
-// on purpose: a row whose relation did not load (deleted template) must stay,
-// because dropping real committed money would overstate what is free.
+// hand, on top of a running balance that already carries it. Strict
+// `=== false` on purpose: a row whose relation did not load (deleted
+// template) must stay, because dropping real committed money would overstate
+// what is free.
 const isNotProjectable = (
   template: { projectable?: boolean } | null | undefined,
 ) => template?.projectable === false;
 
 const sum = (lines: BudgetLine[]) =>
   lines.reduce((total, line) => total + line.estimate.amount, 0);
+
+// An expense in a month, as the three things the budget needs of it: the line
+// the caller sees, its contribution to the cash rule, and the card whose
+// payment it IS — distinct from the card it is charged TO, which travels on
+// the BudgetLine as creditCardId.
+interface ExpenseLine {
+  budget: BudgetLine;
+  cash: CashRuleLine;
+  paymentForCreditCardId: number | null;
+}
+
+// A charge made in some month, before it is known which statement pays it. A
+// real month's row carries a booked `amount`; a template's stays null and is
+// estimated only once the charge is known to land in the target month.
+interface ChargeCandidate {
+  id: number;
+  name: string;
+  dueDay: number;
+  creditCardId: number;
+  amount: number | null;
+}
 
 @Injectable()
 export class BudgetService {
@@ -71,11 +93,17 @@ export class BudgetService {
       relations: ['monthExpenses.expense', 'monthIncomes.income'],
     });
 
-    const { source, incomes, expenses, cashLines } = real
+    const { source, incomes, lines } = real
       ? await this.fromRealMonth(real, target, userId)
       : await this.fromTemplates(target, userId);
 
-    const totals = sumExpenseLines(cashLines);
+    // Before the totals, not beside them: a declared sum above a card's
+    // baseline raises the payment line, so the rollup and the totals cannot
+    // disagree about what that card costs this month.
+    const cardPayments = await this.cardPayments(lines, target, userId);
+    this.applyCardFloors(lines, cardPayments);
+
+    const totals = sumExpenseLines(lines.map((line) => line.cash));
     const totalIncomes = sum(incomes);
     const outflow = cashOutflow(totals);
     return {
@@ -83,15 +111,12 @@ export class BudgetService {
       month,
       source,
       incomes,
-      expenses,
+      expenses: lines.map((line) => line.budget),
       totalIncomes,
       totalExpenses: totals.totalExpenses,
       cashOutflow: outflow,
       freeAmount: totalIncomes - outflow,
-      cardPayments:
-        source === 'proyectado'
-          ? await this.projectCardPayments(target, userId)
-          : [],
+      cardPayments,
     };
   }
 
@@ -142,30 +167,32 @@ export class BudgetService {
     // Expenses come from the month's rows only, per §7.7: unlike incomes, an
     // expense template declared after the month was generated is deliberately
     // not added to an OPEN month. Do not "fix" this to match the income side.
-    const expenses: BudgetLine[] = [];
-    const cashLines: CashRuleLine[] = [];
+    const lines: ExpenseLine[] = [];
     for (const row of real.monthExpenses ?? []) {
       if (isNotProjectable(row.expense)) continue;
-      expenses.push({
-        id: row.expenseId,
-        name: row.expense?.name ?? `#${row.expenseId}`,
-        estimate: fixedEstimate(row.amount),
-        creditCardId: row.creditCardId ?? null,
-      });
-      cashLines.push({
-        amount: row.amount,
-        creditCard: row.creditCard,
-        paid: row.paid,
+      lines.push({
+        budget: {
+          id: row.expenseId,
+          name: row.expense?.name ?? `#${row.expenseId}`,
+          estimate: fixedEstimate(row.amount),
+          creditCardId: row.creditCardId ?? null,
+        },
+        cash: {
+          amount: row.amount,
+          creditCard: row.creditCard,
+          paid: row.paid,
+        },
+        paymentForCreditCardId: row.expense?.paymentForCreditCardId ?? null,
       });
     }
 
     const isOpen = real.status === MonthStatus.OPEN;
     const incomes: BudgetLine[] = [];
     for (const row of real.monthIncomes ?? []) {
+      if (isNotProjectable(row.income)) continue;
       // Closed month: only what was received. Open month: received, plus the
       // expected rows not received yet. Each MonthIncome row is one income,
       // so it is counted once whichever flag it has.
-      if (isNotProjectable(row.income)) continue;
       if (!row.received && !isOpen) continue;
       incomes.push({
         id: row.incomeId,
@@ -189,7 +216,7 @@ export class BudgetService {
       }
     }
 
-    return { source: 'real' as const, incomes, expenses, cashLines };
+    return { source: 'real' as const, incomes, lines };
   }
 
   private async fromTemplates(target: Date, userId: number) {
@@ -204,8 +231,7 @@ export class BudgetService {
       incomes.push(await this.projectIncome(income, target, userId));
     }
 
-    const expenses: BudgetLine[] = [];
-    const cashLines: CashRuleLine[] = [];
+    const lines: ExpenseLine[] = [];
     for (const expense of expenseTemplates) {
       if (!expense.projectable) continue;
       const estimate = await this.estimator.estimateExpense(
@@ -213,29 +239,36 @@ export class BudgetService {
         target,
         userId,
       );
-      expenses.push({
-        id: expense.id,
-        name: expense.name,
-        estimate,
-        creditCardId: expense.creditCardId ?? null,
-      });
-      cashLines.push({
-        amount: estimate.amount,
-        creditCard: expense.creditCardId != null,
-        paid: false,
+      lines.push({
+        budget: {
+          id: expense.id,
+          name: expense.name,
+          estimate,
+          creditCardId: expense.creditCardId ?? null,
+        },
+        cash: {
+          amount: estimate.amount,
+          creditCard: expense.creditCardId != null,
+          paid: false,
+        },
+        paymentForCreditCardId: expense.paymentForCreditCardId ?? null,
       });
     }
 
-    return { source: 'proyectado' as const, incomes, expenses, cashLines };
+    return { source: 'proyectado' as const, incomes, lines };
   }
 
   // A charge made in month C lands in the payment of C+1 (it falls on or
   // before the closing day) or C+2, so the declared charges of `target` can
   // only come from the two months before it.
   //
-  // Only for projected months: a real month already holds what was booked,
-  // and rebuilding charge dates for it would need the templates it ignores.
-  private async projectCardPayments(
+  // Runs for a real month too. Neither half needs the estimator there: the
+  // baseline is the amount on this month's payment row — a real, possibly
+  // already-edited figure, better than a median — and the charges are the
+  // prior months' rows carrying creditCardId, which is exactly what §7.5-bis
+  // seeds that column to produce.
+  private async cardPayments(
+    lines: ExpenseLine[],
     target: Date,
     userId: number,
   ): Promise<CardPaymentDTO[]> {
@@ -244,33 +277,25 @@ export class BudgetService {
 
     const year = target.getFullYear();
     const month = target.getMonth();
-    const [inMonth, chargedLastMonth, chargedTwoMonthsAgo] = await Promise.all(
-      [0, 1, 2].map((back) =>
-        this.expensesService.getExpensesByMonth(
-          new Date(year, month - back, 1),
-          userId,
-        ),
-      ),
-    );
-
-    // Expense.paymentForCreditCardId marks the expense that IS a card's
-    // monthly payment; Expense.creditCardId marks one charged TO the card.
-    const paymentLines = inMonth.filter(
-      (e) => e.projectable && e.paymentForCreditCardId != null,
+    const batches = await Promise.all(
+      [2, 1].map(async (back) => {
+        const chargeMonth = new Date(year, month - back, 1);
+        return {
+          chargeMonth,
+          candidates: await this.chargesOf(chargeMonth, userId),
+        };
+      }),
     );
 
     const result: CardPaymentDTO[] = [];
     for (const card of cards) {
-      let baseline = 0;
-      for (const line of paymentLines) {
-        if (line.paymentForCreditCardId !== card.id) continue;
-        const est = await this.estimator.estimateExpense(
-          line.id,
-          target,
-          userId,
-        );
-        baseline += est.amount;
-      }
+      // Expense.paymentForCreditCardId marks the expense that IS a card's
+      // monthly payment; Expense.creditCardId marks one charged TO the card.
+      // Reading the baseline off the month's own line, whatever that line is
+      // made of, is what lets applyCardFloors raise exactly that line.
+      const baseline = lines
+        .filter((line) => line.paymentForCreditCardId === card.id)
+        .reduce((total, line) => total + line.budget.estimate.amount, 0);
 
       const declared: BudgetLine[] = [];
       // paymentMonthForCharge throws on a bad closingDay; a card with one
@@ -280,29 +305,25 @@ export class BudgetService {
           `Credit card ${card.id} has invalid closingDay ${card.closingDay}; its declared charges are not mapped`,
         );
       } else {
-        const batches = [
-          { back: 2, expenses: chargedTwoMonthsAgo },
-          { back: 1, expenses: chargedLastMonth },
-        ];
-        for (const { back, expenses } of batches) {
-          const chargeMonth = new Date(year, month - back, 1);
-          for (const expense of expenses) {
-            if (!expense.projectable) continue;
-            if (expense.paymentForCreditCardId != null) continue;
-            if (expense.creditCardId !== card.id) continue;
-            const chargeDate = chargeDateFor(chargeMonth, expense.dueDay);
+        for (const { chargeMonth, candidates } of batches) {
+          for (const candidate of candidates) {
+            if (candidate.creditCardId !== card.id) continue;
+            const chargeDate = chargeDateFor(chargeMonth, candidate.dueDay);
             const paidIn = paymentMonthForCharge(chargeDate, card.closingDay);
             if (paidIn.getFullYear() !== year || paidIn.getMonth() !== month) {
               continue;
             }
             declared.push({
-              id: expense.id,
-              name: expense.name,
-              estimate: await this.estimator.estimateExpense(
-                expense.id,
-                chargeMonth,
-                userId,
-              ),
+              id: candidate.id,
+              name: candidate.name,
+              estimate:
+                candidate.amount != null
+                  ? fixedEstimate(candidate.amount)
+                  : await this.estimator.estimateExpense(
+                      candidate.id,
+                      chargeMonth,
+                      userId,
+                    ),
               creditCardId: card.id,
             });
           }
@@ -321,6 +342,115 @@ export class BudgetService {
       });
     }
     return result;
+  }
+
+  // Charges made in `chargeMonth`: its real rows when the month was
+  // generated, its templates otherwise. A real row is a fact and needs no
+  // estimator; a template is estimated by the caller, and only if it lands.
+  private async chargesOf(
+    chargeMonth: Date,
+    userId: number,
+  ): Promise<ChargeCandidate[]> {
+    const real = await this.months.findOne({
+      where: { month: chargeMonth, userId },
+      relations: ['monthExpenses.expense'],
+    });
+
+    if (real) {
+      return (real.monthExpenses ?? [])
+        .filter(
+          (row) =>
+            row.creditCardId != null &&
+            row.expense?.paymentForCreditCardId == null &&
+            !isNotProjectable(row.expense),
+        )
+        .map((row) => ({
+          id: row.expenseId,
+          name: row.expense?.name ?? `#${row.expenseId}`,
+          // No template to read a dueDay from (the Expense was deleted): day
+          // 1 is on or before every closing day, so the charge lands in the
+          // nearer of its two possible payment months instead of vanishing.
+          dueDay: row.expense?.dueDay ?? 1,
+          creditCardId: row.creditCardId,
+          amount: row.amount,
+        }));
+    }
+
+    const templates = await this.expensesService.getExpensesByMonth(
+      chargeMonth,
+      userId,
+    );
+    return templates
+      .filter(
+        (expense) =>
+          expense.projectable &&
+          expense.paymentForCreditCardId == null &&
+          expense.creditCardId != null,
+      )
+      .map((expense) => ({
+        id: expense.id,
+        name: expense.name,
+        dueDay: expense.dueDay,
+        creditCardId: expense.creditCardId,
+        amount: null,
+      }));
+  }
+
+  // `declared` is a floor on a card's payment (§7.5-bis), and a floor has to
+  // move the money, not only the display. The baseline already reaches
+  // cashOutflow through the payment expense, so the floor is applied by
+  // RAISING that line. Adding cardPayments[].amount to cashOutflow instead
+  // would count the baseline twice — the very error this feature exists to
+  // prevent — while leaving the totals alone overstates what is free by
+  // exactly max(0, declared - baseline).
+  private applyCardFloors(
+    lines: ExpenseLine[],
+    cardPayments: CardPaymentDTO[],
+  ) {
+    for (const card of cardPayments) {
+      const raise = card.amount - card.baseline;
+      if (raise <= 0) continue;
+
+      // Two payment lines for one card is not a real shape; if it ever
+      // happens the whole raise lands on the first, which keeps the totals
+      // right even though the split between them is arbitrary.
+      const line = lines.find(
+        (candidate) => candidate.paymentForCreditCardId === card.creditCardId,
+      );
+
+      if (!line) {
+        // Nothing to raise: the owner declared charges to this card but never
+        // declared the expense that pays it. The money still leaves the
+        // account, so a line is synthesized rather than let the payment
+        // vanish from cashOutflow. id 0 means "no Expense backs this line".
+        this.logger.warn(
+          `Credit card ${card.creditCardId} has declared charges of ${card.amount} but no expense declared as its payment; adding a synthetic cash line so the payment reaches cashOutflow`,
+        );
+        lines.push({
+          budget: {
+            id: 0,
+            name: `Pago ${card.name}`,
+            estimate: fixedEstimate(card.amount),
+            creditCardId: null,
+          },
+          cash: { amount: card.amount, creditCard: false, paid: false },
+          paymentForCreditCardId: card.creditCardId,
+        });
+        continue;
+      }
+
+      line.cash.amount += raise;
+      const estimate = line.budget.estimate;
+      const amount = estimate.amount + raise;
+      // The floor replaces the low end of the band: a payment below the
+      // charges already known is not a case worth planning for.
+      line.budget.estimate = {
+        ...estimate,
+        amount,
+        min: amount,
+        max: Math.max(estimate.max, amount),
+      };
+    }
   }
 
   private async projectIncome(

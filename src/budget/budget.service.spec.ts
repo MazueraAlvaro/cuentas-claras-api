@@ -639,6 +639,193 @@ describe('BudgetService', () => {
       expect(card.amount).toBe(4_000_000);
     });
 
+    // The rollup has to drive the totals, not sit beside them. The baseline
+    // already reaches cashOutflow through the payment expense, so a declared
+    // sum above it is applied by RAISING that line, never by adding the
+    // rollup on top (which would double count the baseline).
+    describe('the rollup drives the totals', () => {
+      beforeEach(() =>
+        incomesService.getIncomesByMonth.mockResolvedValue([incomeTpl()]),
+      );
+
+      it('raises the payment line, and freeAmount with it, when declared exceeds the baseline', async () => {
+        givenTemplates({ '2027-3': [paymentLine], '2027-2': [soat()] });
+        givenEstimates({ 5: 4_000_000, 2: 5_000_000 });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        expect(result.cardPayments[0].amount).toBe(5_000_000);
+        expect(result.totalExpenses).toBe(5_000_000);
+        expect(result.cashOutflow).toBe(5_000_000);
+        expect(result.freeAmount).toBe(5000 - 5_000_000);
+        const line = result.expenses.find((l) => l.id === 5);
+        expect(line?.estimate.amount).toBe(5_000_000);
+      });
+
+      it('leaves the totals alone when declared is below the baseline', async () => {
+        givenTemplates({ '2027-3': [paymentLine], '2027-2': [soat()] });
+        givenEstimates({ 5: 4_000_000, 2: 2_000_000 });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        expect(result.cardPayments[0].amount).toBe(4_000_000);
+        // 6.000.000 would be the double count this feature exists to avoid.
+        expect(result.totalExpenses).toBe(4_000_000);
+        expect(result.cashOutflow).toBe(4_000_000);
+      });
+
+      it('synthesizes a cash line for a card with declared charges and no payment expense', async () => {
+        const warn = jest
+          .spyOn(Logger.prototype, 'warn')
+          .mockImplementation(() => undefined);
+        givenTemplates({ '2027-2': [soat()] });
+        givenEstimates({ 2: 2_000_000 });
+
+        try {
+          const result = await service.getMonth(2027, 4, USER_ID);
+
+          expect(result.cardPayments[0].baseline).toBe(0);
+          expect(result.cardPayments[0].amount).toBe(2_000_000);
+          // The payment cannot vanish from cashOutflow just because the
+          // owner never declared the card's payment expense.
+          expect(result.cashOutflow).toBe(2_000_000);
+          expect(result.expenses.map((l) => l.name)).toContain('Pago VISA BdO');
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining('card 1'));
+        } finally {
+          warn.mockRestore();
+        }
+      });
+    });
+
+    // A real month needs no estimator for either half: the baseline is the
+    // amount on this month's payment row, and the declared charges are the
+    // prior months' card-charged rows (§7.5-bis seeds creditCardId for
+    // exactly this). Keeping the current month at [] is what is not
+    // defensible: that is the month where "is the SOAT inside this payment?"
+    // has consequences this week.
+    describe('real months', () => {
+      const paymentRow = (amount: number) => ({
+        amount,
+        paid: false,
+        creditCard: false,
+        creditCardId: null,
+        expenseId: 5,
+        expense: {
+          id: 5,
+          name: 'TC BdO VISA',
+          dueDay: 28,
+          paymentForCreditCardId: 1,
+        },
+      });
+      const chargeRow = (amount: number) => ({
+        amount,
+        paid: true,
+        creditCard: true,
+        creditCardId: 1,
+        expenseId: 2,
+        expense: { id: 2, name: 'SOAT', dueDay: 10 },
+      });
+      const givenMonths = (byMonth: Record<string, unknown>) =>
+        months.findOne.mockImplementation(
+          async ({ where }) =>
+            byMonth[`${where.month.getFullYear()}-${where.month.getMonth()}`] ??
+            null,
+        );
+
+      it('rolls up a real OPEN month from its own rows and the prior month', async () => {
+        givenMonths({
+          '2027-3': {
+            id: 1,
+            status: MonthStatus.OPEN,
+            monthExpenses: [paymentRow(4_300_000)],
+            monthIncomes: [],
+          },
+          '2027-2': {
+            id: 2,
+            status: MonthStatus.CLOSE,
+            monthExpenses: [chargeRow(1_800_000)],
+            monthIncomes: [],
+          },
+        });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        expect(result.source).toBe('real');
+        expect(result.cardPayments).toHaveLength(1);
+        const [card] = result.cardPayments;
+        expect(card.baseline).toBe(4_300_000);
+        expect(card.amount).toBe(4_300_000);
+        expect(card.declared.map((l) => l.id)).toEqual([2]);
+        expect(card.declared[0].estimate.amount).toBe(1_800_000);
+        expect(card.declared[0].estimate.basis).toBe('declarado');
+        expect(estimator.estimateExpense).not.toHaveBeenCalled();
+      });
+
+      it('raises a real payment row when the declared charges exceed it', async () => {
+        givenMonths({
+          '2027-3': {
+            id: 1,
+            status: MonthStatus.OPEN,
+            monthExpenses: [paymentRow(4_300_000)],
+            monthIncomes: [],
+          },
+          '2027-2': {
+            id: 2,
+            status: MonthStatus.CLOSE,
+            monthExpenses: [chargeRow(5_000_000)],
+            monthIncomes: [],
+          },
+        });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        expect(result.cardPayments[0].amount).toBe(5_000_000);
+        expect(result.cashOutflow).toBe(5_000_000);
+        expect(result.freeAmount).toBe(-5_000_000);
+      });
+
+      it('falls back to templates for a prior month that was never generated', async () => {
+        givenMonths({
+          '2027-3': {
+            id: 1,
+            status: MonthStatus.OPEN,
+            monthExpenses: [paymentRow(4_300_000)],
+            monthIncomes: [],
+          },
+        });
+        givenTemplates({ '2027-2': [soat()] });
+        givenEstimates({ 2: 1_000_000 });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        expect(result.cardPayments[0].declared.map((l) => l.id)).toEqual([2]);
+        expect(result.cardPayments[0].declared[0].estimate.amount).toBe(
+          1_000_000,
+        );
+      });
+
+      it('keeps the card payment expense itself out of the declared charges', async () => {
+        givenMonths({
+          '2027-3': {
+            id: 1,
+            status: MonthStatus.OPEN,
+            monthExpenses: [paymentRow(4_300_000)],
+            monthIncomes: [],
+          },
+          '2027-2': {
+            id: 2,
+            status: MonthStatus.CLOSE,
+            monthExpenses: [paymentRow(4_000_000)],
+            monthIncomes: [],
+          },
+        });
+
+        const result = await service.getMonth(2027, 4, USER_ID);
+
+        expect(result.cardPayments[0].declared).toEqual([]);
+      });
+    });
+
     it('scopes the card lookup to the user', async () => {
       await service.getMonth(2027, 4, USER_ID);
 
