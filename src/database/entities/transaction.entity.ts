@@ -38,9 +38,6 @@ export class Transaction {
   @Column()
   cardLastDigits: string;
 
-  @Column({ default: false })
-  approved: boolean;
-
   @Column({ unique: true })
   idempotencyKey: string;
 
