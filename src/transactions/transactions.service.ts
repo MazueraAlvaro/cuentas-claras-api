@@ -243,7 +243,6 @@ export class TransactionService {
     const transactionData = {
       ...transactionDTO,
       category,
-      approved: true,
       idempotencyKey: transactionDTO.cardLastDigits + transactionDTO.datetime,
       creditCard,
       userId,
