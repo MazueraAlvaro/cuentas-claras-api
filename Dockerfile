@@ -2,8 +2,14 @@ FROM node:19-alpine AS build
 
 WORKDIR /cuentas-claras-api
 
+# The lockfile must travel with package.json: without it npm install resolves
+# "^5.0.0" to whatever is newest at build time. amqp-connection-manager 5.0.1
+# requires Node >= 22, so a rebuild on this base image produced a container
+# that migrated the database and then died before listening, reporting the
+# package as missing. The lockfile pins 5.0.0, which runs here.
 COPY package.json package.json
-RUN npm install
+COPY package-lock.json package-lock.json
+RUN npm ci
 
 COPY . .
 RUN npm run build
