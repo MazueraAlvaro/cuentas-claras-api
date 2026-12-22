@@ -424,6 +424,99 @@ describe('BudgetService', () => {
     expect(result.cashOutflow).toBe(900);
   });
 
+  // The front end has to split a month into cash, card payments and charges,
+  // and it can only do that with the same fields the totals are summed from.
+  // creditCardId is NOT that field: in production 184 of the 185 rows flagged
+  // as card charges have creditCardId null, because BudgetSchema created the
+  // column empty and the Dashboard still writes only the boolean.
+  describe('fields the cash rule needs on an expense line', () => {
+    it('reports the cash-rule flag even when creditCardId is null', async () => {
+      months.findOne.mockResolvedValue({
+        id: 1,
+        status: MonthStatus.CLOSE,
+        monthExpenses: [
+          {
+            amount: 300,
+            paid: true,
+            creditCard: true,
+            creditCardId: null,
+            expenseId: 2,
+            expense: { id: 2, name: 'Netflix' },
+          },
+        ],
+        monthIncomes: [],
+      });
+
+      const result = await service.getMonth(2026, 5, USER_ID);
+
+      const [line] = result.expenses;
+      expect(line.creditCard).toBe(true);
+      expect(line.creditCardId).toBeNull();
+      expect(result.cashOutflow).toBe(0);
+    });
+
+    it('marks which card an expense is the payment for', async () => {
+      months.findOne.mockResolvedValue({
+        id: 1,
+        status: MonthStatus.CLOSE,
+        monthExpenses: [
+          {
+            amount: 4_300_000,
+            paid: false,
+            creditCard: false,
+            creditCardId: null,
+            expenseId: 5,
+            expense: {
+              id: 5,
+              name: 'TC BdO VISA',
+              dueDay: 28,
+              paymentForCreditCardId: 1,
+            },
+          },
+        ],
+        monthIncomes: [],
+      });
+
+      const result = await service.getMonth(2026, 5, USER_ID);
+
+      const [line] = result.expenses;
+      expect(line.paymentForCreditCardId).toBe(1);
+      expect(line.creditCard).toBe(false);
+    });
+
+    it('marks the synthesized payment line as cash for its card', async () => {
+      creditCards.find.mockResolvedValue([
+        { id: 1, name: 'VISA BdO', closingDay: 15 },
+      ]);
+      months.findOne.mockImplementation(async ({ where }) =>
+        where.month.getFullYear() === 2027 && where.month.getMonth() === 2
+          ? {
+              id: 2,
+              status: MonthStatus.CLOSE,
+              monthExpenses: [
+                {
+                  amount: 1_800_000,
+                  paid: true,
+                  creditCard: true,
+                  creditCardId: 1,
+                  expenseId: 2,
+                  expense: { id: 2, name: 'SOAT', dueDay: 10 },
+                },
+              ],
+              monthIncomes: [],
+            }
+          : null,
+      );
+
+      const result = await service.getMonth(2027, 4, USER_ID);
+
+      const line = result.expenses.find((e) => e.id === -1);
+      expect(line).toBeDefined();
+      expect(line?.creditCard).toBe(false);
+      expect(line?.paymentForCreditCardId).toBe(1);
+    });
+  });
+
   it('returns an empty month with zero totals for a year with no data', async () => {
     const result = await service.getMonth(2030, 6, USER_ID);
 
@@ -1046,10 +1139,15 @@ describe('BudgetService', () => {
       expect(result.months[11].runningBalance).toBe(-150);
     });
 
-    it('opens at 0 when the previous December does not exist', async () => {
+    // Null, not 0: a year that opens at zero and a year whose previous
+    // December was never generated are different facts, and a reader who sees
+    // "$0" for the second one has silently lost the carry-over the running
+    // balance exists to show.
+    it('opens at null when the previous December does not exist', async () => {
       const result = await service.getYear(2030, USER_ID);
 
-      expect(result.openingBalance).toBe(0);
+      expect(result.openingBalance).toBeNull();
+      expect(result.months[0].runningBalance).toBe(result.months[0].freeAmount);
       expect(result.months.every((m) => !Number.isNaN(m.runningBalance))).toBe(
         true,
       );
