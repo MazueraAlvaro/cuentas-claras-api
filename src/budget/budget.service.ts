@@ -114,7 +114,17 @@ export class BudgetService {
       month,
       source,
       incomes,
-      expenses: lines.map((line) => line.budget),
+      // Composed from `line.cash` and not from `line.budget`, deliberately:
+      // `line.cash` is the very object handed to sumExpenseLines above, so a
+      // consumer splitting the month by these fields cannot disagree with the
+      // totals returned beside them. Mapping from creditCardId instead would
+      // drift the moment a real row carries the boolean and not the id, which
+      // is the shape of 184 rows in production.
+      expenses: lines.map((line) => ({
+        ...line.budget,
+        creditCard: line.cash.creditCard,
+        paymentForCreditCardId: line.paymentForCreditCardId,
+      })),
       totalIncomes,
       totalExpenses: totals.totalExpenses,
       cashOutflow: outflow,
@@ -136,7 +146,10 @@ export class BudgetService {
       ),
     ]);
 
-    let balance = openingBalance;
+    // A null opening balance means "unknown", not "zero": the fold has to
+    // start somewhere, so it starts at 0, but the DTO keeps the null so the
+    // reader is told which of the two it is.
+    let balance = openingBalance ?? 0;
     return {
       year,
       openingBalance,
@@ -150,19 +163,19 @@ export class BudgetService {
   // Closing position of the previous December: freeAmount recomputed via the
   // shared cash rule (incomes - cashOutflow), never Month.currentBalance,
   // which is floored at zero and would erase a deficit. While that December
-  // is still OPEN this blends its real rows with projected incomes. 0 if it
+  // is still OPEN this blends its real rows with projected incomes. Null if it
   // doesn't exist.
   private async openingBalanceFor(
     year: number,
     userId: number,
-  ): Promise<number> {
+  ): Promise<number | null> {
     // Second read of December (getMonth loads it again with relations): the
-    // cheap existence check lets a missing month return 0 instead of letting
-    // getMonth project one.
+    // cheap existence check lets a missing month report null instead of
+    // letting getMonth project one.
     const december = await this.months.findOne({
       where: { month: new Date(year - 1, 11, 1), userId },
     });
-    if (!december) return 0;
+    if (!december) return null;
     return (await this.getMonth(year - 1, 12, userId)).freeAmount;
   }
 
