@@ -34,6 +34,26 @@
 SET NAMES utf8mb4;
 SET @userId = 1;
 
+-- MECHANICAL GUARD. What follows DELETES this user's months, expenses, incomes
+-- and cards. On the owner's server that is their entire financial history, and
+-- a comment saying "never against production" is not a guard — it is a wish.
+-- The script refuses to run unless the caller sets @iAmSureThisIsLocal first,
+-- which nothing but a deliberate hand does:
+--
+--   SET @iAmSureThisIsLocal = 1;  -- then load this file
+--
+-- Without it, PREPARE below fails to parse and the client aborts the load
+-- before the transaction opens, so nothing is deleted.
+SET @guard = IFNULL(@iAmSureThisIsLocal, 0);
+SET @guardStmt = IF(
+  @guard = 1,
+  'SELECT ''guard ok: local run'' AS guard',
+  'REFUSED set @iAmSureThisIsLocal = 1 first; this script deletes budget rows'
+);
+PREPARE guardCheck FROM @guardStmt;
+EXECUTE guardCheck;
+DEALLOCATE PREPARE guardCheck;
+
 START TRANSACTION;
 
 DELETE me FROM month_expense me
