@@ -303,8 +303,13 @@ ofrecido una cuenta de ahorros como si fuera tarjeta el primer día.
 
 Antes de que esto sirva en producción hace falta **una variable de entorno
 nueva**: `TELEGRAM_BOT_USERNAME`, con el usuario real del bot (el que va en
-`https://t.me/<usuario>`), en el `.api.env` que comparten el API y el bot. Sin
-ella, `createLinkToken` lanza y la pantalla de ajustes no puede generar nada.
+`https://t.me/<usuario>`), **sin la arroba**, en el `.api.env` que comparten el
+API y el bot. Sin ella, `createLinkToken` lanza y la pantalla de ajustes no
+puede generar nada.
+
+El código tolera lo que es razonable pegar —una arroba delante, espacios
+alrededor, `t.me/` o `https://t.me/` y una barra final—, pero el valor que debe
+escribirse es el nombre a secas.
 
 Se eligió que lance en vez de devolver un enlace roto: un enlace mal formado
 fallaría en Telegram, lejos de la causa, y el dueño no sabría por qué.
