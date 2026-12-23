@@ -41,9 +41,10 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       throw new UnauthorizedException('Invalid service key');
     }
 
-    // Checked before querying: findOneBy with an unusable id must not run.
-    const userId = parseInt(request.headers['x-user-id'], 10);
-    const user = Number.isFinite(userId)
+    // Digits only: parseInt would turn "12abc" or "12.9" into user 12.
+    const header = request.headers['x-user-id'];
+    const userId = /^\d+$/.test(header) ? Number(header) : NaN;
+    const user = Number.isSafeInteger(userId)
       ? await this.userRepository.findOneBy({ id: userId })
       : null;
     if (!user) throw new UnauthorizedException('Invalid x-user-id');

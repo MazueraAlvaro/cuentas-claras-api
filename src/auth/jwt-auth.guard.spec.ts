@@ -103,6 +103,22 @@ describe('JwtAuthGuard', () => {
     expect(jwtCanActivate).not.toHaveBeenCalled();
   });
 
+  it.each(['12abc', '12.9', '', '-3', '9007199254740993'])(
+    "rejects a valid service key with x-user-id '%s'",
+    async (userId) => {
+      const { guard, context, userRepository } = setup({
+        'x-service-key': 'secret',
+        'x-user-id': userId,
+      });
+
+      await expect(guard.canActivate(context)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(userRepository.findOneBy).not.toHaveBeenCalled();
+      expect(jwtCanActivate).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects a service key that does not match', async () => {
     const { guard, context, userRepository } = setup({
       'x-service-key': 'wrong',
