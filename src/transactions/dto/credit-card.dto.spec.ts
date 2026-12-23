@@ -61,3 +61,38 @@ describe('UpdateCreditCardDTO', () => {
     );
   });
 });
+
+// A row in credit_card may really be a bank account: money moved from it
+// leaves now, not on a later statement, so callers need to tell them apart.
+describe.each([
+  ['CreateCreditCardDTO', CreateCreditCardDTO, baseCard],
+  ['UpdateCreditCardDTO', UpdateCreditCardDTO, {}],
+])('%s isAccount', (_name, cls, base) => {
+  // Without forbidNonWhitelisted an undeclared property passes silently, and
+  // the "accepts" cases would hold even if the DTO had never heard of it.
+  async function strictErrorsFor(payload: object) {
+    const errors = await validate(plainToInstance(cls, payload) as object, {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+    return errors.map((e) => e.property);
+  }
+
+  it.each([true, false])('accepts isAccount %p', async (isAccount) => {
+    expect(await strictErrorsFor({ ...base, isAccount })).toEqual([]);
+  });
+
+  it('accepts a payload without isAccount', async () => {
+    expect(await strictErrorsFor(base)).toEqual([]);
+  });
+
+  // The global ValidationPipe has no transform, so 'true' is not a boolean.
+  it.each(['si', 'true', 1])(
+    'rejects a non-boolean isAccount %p',
+    async (isAccount) => {
+      expect(await errorsFor(cls, { ...base, isAccount })).toContain(
+        'isAccount',
+      );
+    },
+  );
+});

@@ -11,6 +11,7 @@ import { AccumulatedModule } from './accumulated/accumulated.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { AuthModule } from './auth/auth.module';
 import { BudgetModule } from './budget/budget.module';
+import { User } from './database/entities/user.entity';
 
 @Module({
   imports: [
@@ -29,6 +30,8 @@ import { BudgetModule } from './budget/budget.module';
       synchronize: false,
       logging: true,
     }),
+    // JwtAuthGuard is an APP_GUARD of this module and injects the User repository
+    TypeOrmModule.forFeature([User]),
     ExpensesModule,
     IncomesModule,
     MonthsModule,

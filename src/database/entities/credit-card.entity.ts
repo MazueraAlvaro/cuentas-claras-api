@@ -31,6 +31,11 @@ export class CreditCard {
     @Column()
     name: string;
 
+    // A row that is really a bank account: money moved from it leaves now,
+    // with no billing cycle.
+    @Column({ default: false })
+    isAccount: boolean;
+
     @OneToMany(() => Transaction, (transaction) => transaction.creditCard)
     transactions: Transaction[];
 
