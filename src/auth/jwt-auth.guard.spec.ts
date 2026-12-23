@@ -1,4 +1,8 @@
-import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { User } from 'src/database/entities/user.entity';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
@@ -130,5 +134,53 @@ describe('JwtAuthGuard', () => {
     );
     expect(userRepository.findOneBy).not.toHaveBeenCalled();
     expect(jwtCanActivate).not.toHaveBeenCalled();
+  });
+
+  describe('rejected service-key requests', () => {
+    let warn: jest.SpyInstance;
+
+    beforeEach(() => {
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    });
+
+    async function rejectionOf(headers: Record<string, string>) {
+      const { guard, context } = setup(headers);
+      return guard.canActivate(context).then(
+        () => {
+          throw new Error('expected a rejection');
+        },
+        (error: UnauthorizedException) => error,
+      );
+    }
+
+    it('gives the client the same 401 for a wrong key and for a bad user', async () => {
+      const generic = new UnauthorizedException().getResponse();
+
+      for (const headers of [
+        { 'x-service-key': 'wrong', 'x-user-id': '999' },
+        { 'x-service-key': 'secret', 'x-user-id': '999' },
+        { 'x-service-key': 'secret', 'x-user-id': 'abc' },
+      ]) {
+        const error = await rejectionOf(headers);
+        expect(error).toBeInstanceOf(UnauthorizedException);
+        expect(error.getResponse()).toEqual(generic);
+      }
+    });
+
+    it('logs a key mismatch without anything about either key', async () => {
+      await rejectionOf({ 'x-service-key': 'wrong', 'x-user-id': '7' });
+
+      expect(warn.mock.calls).toEqual([
+        ['Service request rejected: service key mismatch'],
+      ]);
+    });
+
+    it('logs an unresolvable user with the x-user-id received', async () => {
+      await rejectionOf({ 'x-service-key': 'secret', 'x-user-id': '999' });
+
+      expect(warn.mock.calls).toEqual([
+        ['Service request rejected: no user for x-user-id "999"'],
+      ]);
+    });
   });
 });

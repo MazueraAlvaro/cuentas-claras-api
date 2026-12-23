@@ -1,6 +1,7 @@
 import {
   ExecutionContext,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -14,6 +15,8 @@ import { isValidServiceKey } from './service-auth.guard';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
+  private readonly logger = new Logger(JwtAuthGuard.name);
+
   constructor(
     private reflector: Reflector,
     private readonly configService: ConfigService,
@@ -38,7 +41,10 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     // A service key was sent: it decides the request, with no JWT fallback.
     const expected = this.configService.get<string>('SERVICE_API_KEY');
     if (!isValidServiceKey(serviceKey, expected)) {
-      throw new UnauthorizedException('Invalid service key');
+      // Both rejections send the same 401, so the response does not reveal
+      // whether the key was right. The reason goes to the log only.
+      this.logger.warn('Service request rejected: service key mismatch');
+      throw new UnauthorizedException();
     }
 
     // Digits only: parseInt would turn "12abc" or "12.9" into user 12.
@@ -47,7 +53,13 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     const user = Number.isSafeInteger(userId)
       ? await this.userRepository.findOneBy({ id: userId })
       : null;
-    if (!user) throw new UnauthorizedException('Invalid x-user-id');
+    if (!user) {
+      // JSON.stringify keeps a crafted header from forging log lines.
+      this.logger.warn(
+        `Service request rejected: no user for x-user-id ${JSON.stringify(header)}`,
+      );
+      throw new UnauthorizedException();
+    }
 
     request.user = user;
     return true;
