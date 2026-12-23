@@ -90,6 +90,24 @@ describe('TransactionService.createLinkToken', () => {
     expect(link).toBe(`https://t.me/cuentas_bot?start=${code}`);
   });
 
+  // Whoever sets the variable may paste the name the way Telegram shows it.
+  it.each([
+    '@cuentas_bot',
+    '  cuentas_bot \n',
+    'https://t.me/cuentas_bot',
+    't.me/cuentas_bot/',
+    ' https://t.me/cuentas_bot/ ',
+  ])('builds the same link when the bot username is %j', async (value) => {
+    const service = await build({ TELEGRAM_BOT_USERNAME: value });
+
+    const { code, link } = await service.createLinkToken(
+      USER_ID,
+      TxChannel.TELEGRAM,
+    );
+
+    expect(link).toBe(`https://t.me/cuentas_bot?start=${code}`);
+  });
+
   // "Used" must keep meaning "redeemed", so old codes go away entirely.
   it('deletes the earlier codes of that user and channel before saving', async () => {
     await create();
@@ -107,6 +125,7 @@ describe('TransactionService.createLinkToken', () => {
   it.each([
     ['unset', {}],
     ['empty', { TELEGRAM_BOT_USERNAME: '' }],
+    ['only an at sign', { TELEGRAM_BOT_USERNAME: ' @ ' }],
   ])(
     'throws and touches nothing when the bot username is %s',
     async (_, config) => {

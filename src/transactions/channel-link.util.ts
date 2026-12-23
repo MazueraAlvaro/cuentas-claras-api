@@ -22,3 +22,13 @@ export function normalizeLinkCode(raw: string): string {
 export function hashLinkCode(code: string): string {
   return createHash('sha256').update(code).digest('hex');
 }
+
+// Reduces what someone would plausibly paste (@name, t.me/name, stray spaces)
+// to the bare username a t.me link needs.
+export function normalizeBotUsername(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(https?:\/\/)?t\.me\//i, '')
+    .replace(/^@/, '')
+    .replace(/\/$/, '');
+}

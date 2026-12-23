@@ -14,7 +14,11 @@ import { UserChannel } from 'src/database/entities/user-channel.entity';
 import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
 import { ConfigService } from '@nestjs/config';
 import { ChannelLinkToken } from 'src/database/entities/channel-link-token.entity';
-import { generateLinkCode, hashLinkCode } from './channel-link.util';
+import {
+  generateLinkCode,
+  hashLinkCode,
+  normalizeBotUsername,
+} from './channel-link.util';
 
 const LINK_CODE_TTL_MS = 10 * 60 * 1000;
 
@@ -295,7 +299,9 @@ export class TransactionService {
   ): Promise<{ code: string; link: string; expiresAt: Date }> {
     // Fail here: a t.me link without the bot name would only break inside
     // Telegram, far from the cause.
-    const botUsername = this.configService.get<string>('TELEGRAM_BOT_USERNAME');
+    const botUsername = normalizeBotUsername(
+      this.configService.get<string>('TELEGRAM_BOT_USERNAME') ?? '',
+    );
     if (!botUsername) {
       throw new Error(
         'TELEGRAM_BOT_USERNAME is not set: it is needed to build the https://t.me/<bot> link that connects a Telegram chat',
