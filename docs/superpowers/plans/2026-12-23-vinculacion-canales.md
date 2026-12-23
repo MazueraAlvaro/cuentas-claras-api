@@ -95,7 +95,7 @@ git commit -m "feat(channels): add the link-token table and one-chat-per-channel
 
 - [ ] **Step 1: Escribir las pruebas que fallan**
 
-`channel-link.util.spec.ts`: que `generateLinkCode` devuelva diez caracteres, todos del alfabeto, y que en mil llamadas no repita; que `normalizeLinkCode('48291-37kdp')` dé `H7K2M9QRST`; que `hashLinkCode` sea estable y de 64 caracteres hexadecimales.
+`channel-link.util.spec.ts`: que `generateLinkCode` devuelva diez caracteres, todos del alfabeto, y que en mil llamadas no repita; que `normalizeLinkCode('h7k2m-9qrst')` dé `H7K2M9QRST`; que `hashLinkCode` sea estable y de 64 caracteres hexadecimales.
 
 `channel-link.service.spec.ts`: que `createLinkToken` guarde el **hash** y nunca el código en claro; que devuelva `expiresAt` diez minutos después; que el enlace sea `https://t.me/<TELEGRAM_BOT_USERNAME>?start=<código>`; y que **borre** los códigos anteriores de ese usuario y canal (no que los marque usados).
 
@@ -218,7 +218,7 @@ git commit -m "feat(channels): redeem a link code, and remove the endpoint that 
 `telegram.link.spec.ts`, y aquí viven los Review Focus 3, 4 y 5:
 
 - `/start H7K2M9QRST` desde un chat no vinculado canjea con el `chatId` **que el bot observa**, no con ninguno que venga en el texto.
-- `/vincular 48291-37kdp` hace exactamente lo mismo.
+- `/vincular h7k2m-9qrst` hace exactamente lo mismo.
 - Al vincular con éxito, la respuesta **nombra la cuenta** (`account`) a la que quedó atado el chat.
 - Un código con forma válida pero rechazado por el API: el bot responde que no sirve y que genere otro.
 - Texto cualquiera desde un chat no vinculado: **ninguna respuesta** (la prueba afirma que no se llamó a `reply`).
