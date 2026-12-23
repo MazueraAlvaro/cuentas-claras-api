@@ -1,4 +1,11 @@
-import { IsInt, IsString, Max, Min } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class CreateCreditCardDTO {
   @IsString()
@@ -24,4 +31,8 @@ export class CreateCreditCardDTO {
 
   @IsString()
   name: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isAccount?: boolean;
 }
