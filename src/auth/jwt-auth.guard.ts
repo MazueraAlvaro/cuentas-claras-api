@@ -1,20 +1,54 @@
-import { ExecutionContext, Injectable } from '@nestjs/common';
+import {
+  ExecutionContext,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
+import { InjectRepository } from '@nestjs/typeorm';
+import { User } from 'src/database/entities/user.entity';
+import { Repository } from 'typeorm';
 import { IS_PUBLIC_KEY } from './public.decorator';
+import { isValidServiceKey } from './service-auth.guard';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
-  constructor(private reflector: Reflector) {
+  constructor(
+    private reflector: Reflector,
+    private readonly configService: ConfigService,
+    @InjectRepository(User) private readonly userRepository: Repository<User>,
+  ) {
     super();
   }
 
-  canActivate(context: ExecutionContext) {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
     if (isPublic) return true;
-    return super.canActivate(context);
+
+    const request = context.switchToHttp().getRequest();
+    const serviceKey = request.headers['x-service-key'];
+    if (serviceKey === undefined) {
+      return super.canActivate(context) as Promise<boolean>;
+    }
+
+    // A service key was sent: it decides the request, with no JWT fallback.
+    const expected = this.configService.get<string>('SERVICE_API_KEY');
+    if (!isValidServiceKey(serviceKey, expected)) {
+      throw new UnauthorizedException('Invalid service key');
+    }
+
+    // Checked before querying: findOneBy with an unusable id must not run.
+    const userId = parseInt(request.headers['x-user-id'], 10);
+    const user = Number.isFinite(userId)
+      ? await this.userRepository.findOneBy({ id: userId })
+      : null;
+    if (!user) throw new UnauthorizedException('Invalid x-user-id');
+
+    request.user = user;
+    return true;
   }
 }
