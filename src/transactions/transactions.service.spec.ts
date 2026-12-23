@@ -11,6 +11,8 @@ import { User } from 'src/database/entities/user.entity';
 import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
 import request from 'supertest';
 import { TransactionsController } from './transactions.controller';
+import { RmqContext } from '@nestjs/microservices';
+import { TxParsedEvent } from 'src/events/tx-parsed.event';
 import { TransactionService } from './transactions.service';
 
 const USER_ID = 7;
@@ -210,5 +212,83 @@ describe('GET /transactions/channels/resolve', () => {
       .get(URL)
       .set('x-service-key', 'wrong')
       .expect(401);
+  });
+});
+
+describe('TransactionService.registerTransactionFromQueue', () => {
+  let service: TransactionService;
+  let userChannelRepository: { findOneBy: jest.Mock };
+  let values: jest.Mock;
+
+  const event = (sender: { channel?: string; chatId?: string }) =>
+    ({
+      ...sender,
+      idempotencyKey: 'key-1',
+      transaction: {
+        merchant: 'Exito',
+        amount: 1000,
+        accountLast4: '1234',
+        datetime: '2026-12-22T10:00:00Z',
+      },
+    }) as TxParsedEvent;
+
+  const register = (sender: { channel?: string; chatId?: string }) =>
+    service.registerTransactionFromQueue(event(sender), {} as RmqContext);
+
+  beforeEach(async () => {
+    // Stands for the row an unfiltered query would hit.
+    userChannelRepository = {
+      findOneBy: jest.fn().mockResolvedValue({ userId: USER_ID }),
+    };
+    values = jest.fn().mockReturnThis();
+    const insert = {
+      insert: jest.fn().mockReturnThis(),
+      values,
+      orIgnore: jest.fn().mockReturnThis(),
+      updateEntity: jest.fn().mockReturnThis(),
+      execute: jest.fn(),
+    };
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        TransactionService,
+        {
+          provide: getRepositoryToken(Transaction),
+          useValue: {
+            findOne: jest.fn().mockResolvedValue(null),
+            createQueryBuilder: () => insert,
+          },
+        },
+        {
+          provide: getRepositoryToken(CreditCard),
+          useValue: { findOneBy: jest.fn().mockResolvedValue(null) },
+        },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        {
+          provide: getRepositoryToken(UserChannel),
+          useValue: userChannelRepository,
+        },
+      ],
+    }).compile();
+    service = moduleRef.get(TransactionService);
+  });
+
+  it('attributes the transaction to the owner of the chat', async () => {
+    await register({ channel: 'TELEGRAM', chatId: '555' });
+
+    expect(values.mock.calls[0][0].userId).toBe(USER_ID);
+    expect(userChannelRepository.findOneBy).toHaveBeenCalledWith({
+      channel: 'TELEGRAM',
+      chatId: '555',
+    });
+  });
+
+  it.each([
+    ['no chatId', { channel: 'TELEGRAM' }],
+    ['neither channel nor chatId', {}],
+  ])('attributes no user to an event with %s', async (_, sender) => {
+    await register(sender);
+
+    expect(values).toHaveBeenCalledTimes(1);
+    expect(values.mock.calls[0][0].userId).toBeUndefined();
   });
 });

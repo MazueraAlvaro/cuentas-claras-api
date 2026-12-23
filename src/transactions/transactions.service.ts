@@ -46,12 +46,10 @@ export class TransactionService {
   ) {
     const transactionObject = this.buildTransactionFromEvent(eventData);
 
-    const userChannel = await this.userChannelRepository.findOneBy({
-      channel: eventData.channel,
-      chatId: eventData.chatId,
-    });
-
-    const userId = userChannel?.userId ?? null;
+    const { userId } = await this.resolveUserByChannel(
+      eventData.channel,
+      eventData.chatId,
+    );
 
     const cc = await this.creditCardRepository.findOneBy({
       lastDigits: eventData.transaction.accountLast4,
@@ -254,9 +252,9 @@ export class TransactionService {
     channel: string,
     chatId: string,
   ): Promise<{ userId: number | null }> {
-    // Query parameters are not validated upstream, and TypeORM drops undefined
-    // keys from a where clause: without this, a request missing chatId would
-    // match another user's channel.
+    // Neither query parameters nor queue events are validated upstream, and
+    // TypeORM drops undefined keys from a where clause: without this, a missing
+    // chatId would match another user's channel.
     const isPresent = (value: unknown) =>
       typeof value === 'string' && value !== '';
     if (!isPresent(channel) || !isPresent(chatId)) {
