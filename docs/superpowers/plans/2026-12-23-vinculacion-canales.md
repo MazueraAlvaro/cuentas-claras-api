@@ -303,14 +303,57 @@ ofrecido una cuenta de ahorros como si fuera tarjeta el primer día.
 
 Antes de que esto sirva en producción hace falta **una variable de entorno
 nueva**: `TELEGRAM_BOT_USERNAME`, con el usuario real del bot (el que va en
-`https://t.me/<usuario>`), **sin la arroba**, en el `.api.env` que comparten el
-API y el bot. Sin ella, `createLinkToken` lanza y la pantalla de ajustes no
-puede generar nada.
+`https://t.me/<usuario>`), **sin la arroba**, en el `.api.env`. **La lee solo el
+API**, que es quien construye el enlace; el bot no la usa nunca. Sin ella,
+`createLinkToken` lanza, y lo que el dueño ve en la pantalla de ajustes es
+*"No se pudo generar el código"* — un fallo permanente, no pasajero, y es la
+primera acción que va a intentar después de desplegar.
 
-**Orden de despliegue obligatorio: primero el API, después el front.** La
-pantalla de ajustes cuenta la caducidad a partir de `expiresInSeconds`, que
-solo devuelve el API nuevo. Si se despliega el front contra un API viejo, la
-cuenta atrás se rompe.
+### Orden obligatorio: API, bot, front
+
+**1. API primero.** Sin el API nuevo la pantalla de ajustes no puede generar
+nada en absoluto: `POST /channels/link-tokens` no existe y la petición da 404.
+
+**2. El bot inmediatamente después, y antes de generar ningún código.** Las dos
+piezas fallan de forma distinta y esta es la peligrosa. El front contra un API
+viejo falla **a la vista**: la petición da 404 y la pantalla lo dice. El bot
+viejo contra el API nuevo falla **en silencio y con cara de éxito**: el
+`@Start()` anterior ignoraba su carga y contestaba *"¡Bienvenido al Mis Finanzas
+Bot!"* pasara lo que pasara. En esa ventana el dueño toca su propio enlace, ve
+un saludo amable, y **no se vincula nada**. Y él es la primera persona que va a
+tocar ese enlace.
+
+**3. El front al final.**
+
+### Antes de tocar nada
+
+**Comprobar que no haya duplicados**, porque con `migrationsRun: true` la
+migración no deja el API sin la función: **deja el API sin arrancar**.
+
+```sql
+SELECT userId, channel, COUNT(*) FROM user_channel
+GROUP BY userId, channel HAVING COUNT(*) > 1;
+```
+
+(El 23-dic estaba limpio y la migración se aplicó contra MariaDB 12.1.2, pero
+esta nota es lo que se sigue el día del despliegue, no lo que se recuerda.)
+
+**Saber qué arrastra el reinicio.** Añadir la variable al `.api.env` obliga a
+recrear el contenedor del API, y ese es justo el punto donde pica un fallo
+anterior a este trabajo: `src/main.ts:22-23` espera a `startAllMicroservices()`
+**antes** de `listen()`, así que con RabbitMQ lento o caído el servidor HTTP no
+abre nunca —comprobado— y se van el front y el bot con él, por una cola del
+pipeline de transacciones ya abandonado. Además, como el `.api.env` es
+compartido, `docker compose up -d` recrea también el bot y el llm-microservice.
+
+### Después de desplegar, en este orden
+
+**Generar un código con éxito ANTES de desconectar nada.** El chat del dueño ya
+está vinculado por la fila que se insertó a mano el 23-dic, así que la pantalla
+dirá "Tu Telegram está conectado" y ofrecerá **Desconectar**. Si lo desconecta
+para probar el flujo nuevo y la variable está mal puesta, se queda sin bot y sin
+más salida que **otro INSERT a mano** — exactamente el problema que este trabajo
+venía a eliminar.
 
 El código tolera lo que es razonable pegar —una arroba delante, espacios
 alrededor, `t.me/` o `https://t.me/` y una barra final—, pero el valor que debe
