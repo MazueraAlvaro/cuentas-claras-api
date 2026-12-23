@@ -23,6 +23,7 @@ import { UpdateCreditCardDTO } from './dto/update-credit-card.dto';
 import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
 import { Public } from 'src/auth/public.decorator';
 import { ServiceAuthGuard } from 'src/auth/service-auth.guard';
+import { CreateLinkTokenDTO } from './dto/create-link-token.dto';
 
 @Controller('transactions')
 export class TransactionsController {
@@ -141,6 +142,11 @@ export class TransactionsController {
     @CurrentUser() user: User,
   ) {
     return this.transactionsService.createUserChannel(body, user.id);
+  }
+
+  @Post('/channels/link-tokens')
+  createLinkToken(@Body() body: CreateLinkTokenDTO, @CurrentUser() user: User) {
+    return this.transactionsService.createLinkToken(user.id, body.channel);
   }
 
   @Delete('/channels/:id')

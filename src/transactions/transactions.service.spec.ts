@@ -7,6 +7,7 @@ import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Transaction } from 'src/database/entities/transaction.entity';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
 import { UserChannel } from 'src/database/entities/user-channel.entity';
+import { ChannelLinkToken } from 'src/database/entities/channel-link-token.entity';
 import { User } from 'src/database/entities/user.entity';
 import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
 import request from 'supertest';
@@ -27,6 +28,8 @@ describe('TransactionService.updateCreditCard', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: ConfigService, useValue: {} },
         { provide: getRepositoryToken(Transaction), useValue: {} },
         {
           provide: getRepositoryToken(CreditCard),
@@ -118,6 +121,8 @@ describe('TransactionService.resolveUserByChannel', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: ConfigService, useValue: {} },
         { provide: getRepositoryToken(Transaction), useValue: {} },
         { provide: getRepositoryToken(CreditCard), useValue: {} },
         { provide: getRepositoryToken(TransactionCategory), useValue: {} },
@@ -178,6 +183,7 @@ describe('GET /transactions/channels/resolve', () => {
       controllers: [TransactionsController],
       providers: [
         TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
         { provide: getRepositoryToken(Transaction), useValue: {} },
         { provide: getRepositoryToken(CreditCard), useValue: {} },
         { provide: getRepositoryToken(TransactionCategory), useValue: {} },
@@ -251,6 +257,8 @@ describe('TransactionService.registerTransactionFromQueue', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: ConfigService, useValue: {} },
         {
           provide: getRepositoryToken(Transaction),
           useValue: {
