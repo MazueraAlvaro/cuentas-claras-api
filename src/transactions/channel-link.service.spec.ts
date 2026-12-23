@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
 import { ChannelLinkToken } from 'src/database/entities/channel-link-token.entity';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
@@ -32,6 +33,7 @@ const providers = (
     provide: getRepositoryToken(ChannelLinkToken),
     useValue: linkTokenRepository,
   },
+  { provide: DataSource, useValue: {} },
   { provide: ConfigService, useValue: { get: (key: string) => config[key] } },
 ];
 

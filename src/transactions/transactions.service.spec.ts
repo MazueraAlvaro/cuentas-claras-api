@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Transaction } from 'src/database/entities/transaction.entity';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
@@ -29,6 +30,7 @@ describe('TransactionService.updateCreditCard', () => {
       providers: [
         TransactionService,
         { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
         { provide: ConfigService, useValue: {} },
         { provide: getRepositoryToken(Transaction), useValue: {} },
         {
@@ -122,6 +124,7 @@ describe('TransactionService.resolveUserByChannel', () => {
       providers: [
         TransactionService,
         { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
         { provide: ConfigService, useValue: {} },
         { provide: getRepositoryToken(Transaction), useValue: {} },
         { provide: getRepositoryToken(CreditCard), useValue: {} },
@@ -184,6 +187,7 @@ describe('GET /transactions/channels/resolve', () => {
       providers: [
         TransactionService,
         { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
         { provide: getRepositoryToken(Transaction), useValue: {} },
         { provide: getRepositoryToken(CreditCard), useValue: {} },
         { provide: getRepositoryToken(TransactionCategory), useValue: {} },
@@ -258,6 +262,7 @@ describe('TransactionService.registerTransactionFromQueue', () => {
       providers: [
         TransactionService,
         { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
         { provide: ConfigService, useValue: {} },
         {
           provide: getRepositoryToken(Transaction),

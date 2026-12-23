@@ -20,7 +20,7 @@ import { CurrentUser } from 'src/auth/current-user.decorator';
 import { User } from 'src/database/entities/user.entity';
 import { CreateCreditCardDTO } from './dto/create-credit-card.dto';
 import { UpdateCreditCardDTO } from './dto/update-credit-card.dto';
-import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
+import { RedeemLinkTokenDTO } from './dto/redeem-link-token.dto';
 import { Public } from 'src/auth/public.decorator';
 import { ServiceAuthGuard } from 'src/auth/service-auth.guard';
 import { CreateLinkTokenDTO } from './dto/create-link-token.dto';
@@ -136,17 +136,19 @@ export class TransactionsController {
     return this.transactionsService.resolveUserByChannel(channel, chatId);
   }
 
-  @Post('/channels')
-  createUserChannel(
-    @Body() body: CreateUserChannelDTO,
-    @CurrentUser() user: User,
-  ) {
-    return this.transactionsService.createUserChannel(body, user.id);
-  }
-
   @Post('/channels/link-tokens')
   createLinkToken(@Body() body: CreateLinkTokenDTO, @CurrentUser() user: User) {
     return this.transactionsService.createLinkToken(user.id, body.channel);
+  }
+
+  // Redemption happens before any link exists, so there is no x-user-id the
+  // bot could send: @Public() skips the global guard and ServiceAuthGuard
+  // takes its place. The account comes from the code.
+  @Public()
+  @UseGuards(ServiceAuthGuard)
+  @Post('/channels/link-tokens/redeem')
+  redeemLinkToken(@Body() body: RedeemLinkTokenDTO) {
+    return this.transactionsService.redeemLinkToken(body);
   }
 
   @Delete('/channels/:id')
