@@ -312,7 +312,7 @@ primera acción que va a intentar después de desplegar.
 ### Orden obligatorio: API, bot, front
 
 **1. API primero.** Sin el API nuevo la pantalla de ajustes no puede generar
-nada en absoluto: `POST /channels/link-tokens` no existe y la petición da 404.
+nada en absoluto: `POST /api/transactions/channels/link-tokens` no existe y la petición da 404.
 
 **2. El bot inmediatamente después, y antes de generar ningún código.** Las dos
 piezas fallan de forma distinta y esta es la peligrosa. El front contra un API
@@ -348,12 +348,27 @@ compartido, `docker compose up -d` recrea también el bot y el llm-microservice.
 
 ### Después de desplegar, en este orden
 
-**Generar un código con éxito ANTES de desconectar nada.** El chat del dueño ya
-está vinculado por la fila que se insertó a mano el 23-dic, así que la pantalla
-dirá "Tu Telegram está conectado" y ofrecerá **Desconectar**. Si lo desconecta
-para probar el flujo nuevo y la variable está mal puesta, se queda sin bot y sin
-más salida que **otro INSERT a mano** — exactamente el problema que este trabajo
-venía a eliminar.
+**Comprobar que la variable sirve ANTES de desconectar nada.** El chat del dueño
+ya está vinculado por la fila que se insertó a mano el 23-dic, así que la
+pantalla dirá "Tu Telegram está conectado" y ofrecerá **Desconectar**. Si lo
+desconecta para probar el flujo nuevo y la variable está mal puesta, se queda sin
+bot y sin más salida que **otro INSERT a mano** — exactamente el problema que
+este trabajo venía a eliminar.
+
+**La pantalla no sirve para esta comprobación**, porque con el chat ya vinculado
+no muestra el botón de generar. Hay que llamar al endpoint directamente, con el
+token de sesión del dueño (`createLinkToken` no mira si ya existe un vínculo y
+no toca la fila vinculada):
+
+```bash
+curl -s -X POST https://<host>/api/transactions/channels/link-tokens \
+  -H "Authorization: Bearer <token de sesión>" \
+  -H 'Content-Type: application/json' \
+  -d '{"channel":"TELEGRAM"}'
+```
+
+Una respuesta con `code`, `link`, `expiresAt` y `expiresInSeconds` demuestra que
+la variable está bien puesta. Solo entonces tiene sentido desconectar.
 
 El código tolera lo que es razonable pegar —una arroba delante, espacios
 alrededor, `t.me/` o `https://t.me/` y una barra final—, pero el valor que debe
@@ -362,5 +377,3 @@ escribirse es el nombre a secas.
 Se eligió que lance en vez de devolver un enlace roto: un enlace mal formado
 fallaría en Telegram, lejos de la causa, y el dueño no sabría por qué.
 
-Orden al desplegar: la variable primero, el API después, el front y el bot al
-final. Ninguno de los dos últimos sirve sin el endpoint.
