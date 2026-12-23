@@ -1,10 +1,16 @@
-import { NotFoundException } from '@nestjs/common';
+import { INestApplication, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Transaction } from 'src/database/entities/transaction.entity';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
 import { UserChannel } from 'src/database/entities/user-channel.entity';
+import { User } from 'src/database/entities/user.entity';
+import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
+import request from 'supertest';
+import { TransactionsController } from './transactions.controller';
 import { TransactionService } from './transactions.service';
 
 const USER_ID = 7;
@@ -98,5 +104,111 @@ describe('TransactionService.updateCreditCard', () => {
 
     expect(updated.name).toBe('VISA BdO');
     expect(updated.closingDay).toBe(9);
+  });
+});
+
+describe('TransactionService.resolveUserByChannel', () => {
+  let service: TransactionService;
+  let userChannelRepository: { findOneBy: jest.Mock };
+
+  beforeEach(async () => {
+    userChannelRepository = { findOneBy: jest.fn() };
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        TransactionService,
+        { provide: getRepositoryToken(Transaction), useValue: {} },
+        { provide: getRepositoryToken(CreditCard), useValue: {} },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        {
+          provide: getRepositoryToken(UserChannel),
+          useValue: userChannelRepository,
+        },
+      ],
+    }).compile();
+    service = moduleRef.get(TransactionService);
+  });
+
+  it('returns the userId of a registered channel+chatId pair', async () => {
+    userChannelRepository.findOneBy.mockResolvedValue({ userId: 1 });
+
+    await expect(
+      service.resolveUserByChannel('TELEGRAM', '555'),
+    ).resolves.toEqual({ userId: 1 });
+    expect(userChannelRepository.findOneBy).toHaveBeenCalledWith({
+      channel: 'TELEGRAM',
+      chatId: '555',
+    });
+  });
+
+  it('returns null when no channel matches', async () => {
+    userChannelRepository.findOneBy.mockResolvedValue(null);
+
+    await expect(
+      service.resolveUserByChannel('TELEGRAM', '999'),
+    ).resolves.toEqual({ userId: null });
+  });
+
+  // TypeORM drops undefined keys from a where clause, so querying with a
+  // missing parameter would match somebody else's channel.
+  it.each([
+    ['chatId is missing', 'TELEGRAM', undefined],
+    ['channel is missing', undefined, '555'],
+    ['chatId is empty', 'TELEGRAM', ''],
+    ['chatId is repeated', 'TELEGRAM', ['555', '999']],
+  ])('returns null without querying when %s', async (_, channel, chatId) => {
+    userChannelRepository.findOneBy.mockResolvedValue({ userId: 1 });
+
+    await expect(
+      service.resolveUserByChannel(channel, chatId as string),
+    ).resolves.toEqual({ userId: null });
+    expect(userChannelRepository.findOneBy).not.toHaveBeenCalled();
+  });
+});
+
+// Over HTTP with the real global guard: who may reach the route depends on the
+// decorators, which calling the service cannot show.
+describe('GET /transactions/channels/resolve', () => {
+  const URL = '/transactions/channels/resolve?channel=TELEGRAM&chatId=555';
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [TransactionsController],
+      providers: [
+        TransactionService,
+        { provide: getRepositoryToken(Transaction), useValue: {} },
+        { provide: getRepositoryToken(CreditCard), useValue: {} },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        {
+          provide: getRepositoryToken(UserChannel),
+          useValue: { findOneBy: () => Promise.resolve({ userId: 1 }) },
+        },
+        { provide: getRepositoryToken(User), useValue: {} },
+        { provide: ConfigService, useValue: { get: () => 'service-key' } },
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+  });
+
+  afterAll(() => app.close());
+
+  it('answers a service that has no user id yet', () => {
+    return request(app.getHttpServer())
+      .get(URL)
+      .set('x-service-key', 'service-key')
+      .expect(200, { userId: 1 });
+  });
+
+  it('rejects a request without a service key', () => {
+    return request(app.getHttpServer()).get(URL).expect(401);
+  });
+
+  it('rejects a wrong service key', () => {
+    return request(app.getHttpServer())
+      .get(URL)
+      .set('x-service-key', 'wrong')
+      .expect(401);
   });
 });

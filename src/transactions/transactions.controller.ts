@@ -9,6 +9,7 @@ import {
   Post,
   Put,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { TransactionService } from './transactions.service';
 import { TransactionDTO } from './dto/transaction.dto';
@@ -20,6 +21,8 @@ import { User } from 'src/database/entities/user.entity';
 import { CreateCreditCardDTO } from './dto/create-credit-card.dto';
 import { UpdateCreditCardDTO } from './dto/update-credit-card.dto';
 import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
+import { Public } from 'src/auth/public.decorator';
+import { ServiceAuthGuard } from 'src/auth/service-auth.guard';
 
 @Controller('transactions')
 export class TransactionsController {
@@ -118,6 +121,18 @@ export class TransactionsController {
   @Get('/channels')
   getUserChannels(@CurrentUser() user: User) {
     return this.transactionsService.getUserChannels(user.id);
+  }
+
+  // The bot calls this before it knows its user id, so the global guard cannot
+  // apply: @Public() skips it and ServiceAuthGuard takes its place.
+  @Public()
+  @UseGuards(ServiceAuthGuard)
+  @Get('/channels/resolve')
+  resolveUserByChannel(
+    @Query('channel') channel: string,
+    @Query('chatId') chatId: string,
+  ) {
+    return this.transactionsService.resolveUserByChannel(channel, chatId);
   }
 
   @Post('/channels')

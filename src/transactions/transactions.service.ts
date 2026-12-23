@@ -4,7 +4,7 @@ import { Transaction } from 'src/database/entities/transaction.entity';
 import { TransactionDTO } from './dto/transaction.dto';
 import { IsNull, Not, Repository } from 'typeorm';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
-import { TxParsedEvent } from 'src/events/tx-parsed.event';
+import { TxChannel, TxParsedEvent } from 'src/events/tx-parsed.event';
 import { RmqContext } from '@nestjs/microservices';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
 import { CreateTransactionDTO } from './dto/create-transaction.dto';
@@ -248,6 +248,26 @@ export class TransactionService {
       userId,
     };
     return this.transactionRepository.save(transactionData);
+  }
+
+  async resolveUserByChannel(
+    channel: string,
+    chatId: string,
+  ): Promise<{ userId: number | null }> {
+    // Query parameters are not validated upstream, and TypeORM drops undefined
+    // keys from a where clause: without this, a request missing chatId would
+    // match another user's channel.
+    const isPresent = (value: unknown) =>
+      typeof value === 'string' && value !== '';
+    if (!isPresent(channel) || !isPresent(chatId)) {
+      return { userId: null };
+    }
+
+    const userChannel = await this.userChannelRepository.findOneBy({
+      channel: channel as TxChannel,
+      chatId,
+    });
+    return { userId: userChannel?.userId ?? null };
   }
 
   getUserChannels(userId: number) {
