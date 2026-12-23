@@ -26,7 +26,7 @@ import {
   normalizeLinkCode,
 } from './channel-link.util';
 
-const LINK_CODE_TTL_MS = 10 * 60 * 1000;
+export const LINK_CODE_TTL_MS = 10 * 60 * 1000;
 
 // Each failure carries a `reason` as well as a message: the bot lives in
 // another repository, cannot import these constants, and both legitimate
@@ -349,7 +349,12 @@ export class TransactionService {
   async createLinkToken(
     userId: number,
     channel: TxChannel,
-  ): Promise<{ code: string; link: string; expiresAt: Date }> {
+  ): Promise<{
+    code: string;
+    link: string;
+    expiresAt: Date;
+    expiresInSeconds: number;
+  }> {
     // Fail here: a t.me link without the bot name would only break inside
     // Telegram, far from the cause.
     const botUsername = normalizeBotUsername(
@@ -377,6 +382,8 @@ export class TransactionService {
       code,
       link: `https://t.me/${botUsername}?start=${code}`,
       expiresAt,
+      // For countdowns: unlike expiresAt, it does not depend on the device clock.
+      expiresInSeconds: LINK_CODE_TTL_MS / 1000,
     };
   }
 

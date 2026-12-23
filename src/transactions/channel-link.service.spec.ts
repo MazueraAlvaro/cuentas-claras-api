@@ -15,7 +15,7 @@ import { TxChannel } from 'src/events/tx-parsed.event';
 import request from 'supertest';
 import { hashLinkCode } from './channel-link.util';
 import { TransactionsController } from './transactions.controller';
-import { TransactionService } from './transactions.service';
+import { LINK_CODE_TTL_MS, TransactionService } from './transactions.service';
 
 const USER_ID = 7;
 const NOW = new Date('2026-12-23T12:00:00.000Z');
@@ -84,6 +84,13 @@ describe('TransactionService.createLinkToken', () => {
 
     expect(code).toMatch(/^[A-HJ-NP-Z2-9]{10}$/);
     expect(expiresAt).toEqual(new Date('2026-12-23T12:10:00.000Z'));
+  });
+
+  // The screen counts down from this, so a wrong device clock cannot matter.
+  it('says how many seconds the code lasts', async () => {
+    const { expiresInSeconds } = await create();
+
+    expect(expiresInSeconds).toBe(LINK_CODE_TTL_MS / 1000);
   });
 
   it('links to the configured bot with the code as start payload', async () => {
