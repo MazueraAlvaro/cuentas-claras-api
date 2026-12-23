@@ -10,6 +10,7 @@ import { User } from './user.entity';
 
 @Entity()
 @Unique(['channel', 'chatId'])
+@Unique(['userId', 'channel'])
 export class UserChannel {
   @PrimaryGeneratedColumn()
   id: number;
