@@ -142,16 +142,25 @@ const fakeDatabase = (
     throw new Error('fake database: unknown table');
   };
 
-  // The user relation is always loaded: redemption is the only reader and it
-  // always asks for it.
-  const hydrate = (target: unknown, row: Record<string, any>) =>
-    target === ChannelLinkToken
+  // Relations are attached only when they were asked for, the way a real read
+  // behaves. Handing out `user` regardless would hide a service that forgot to
+  // load it.
+  const hydrate = (
+    target: unknown,
+    row: Record<string, any>,
+    relations: string[] = [],
+  ) =>
+    target === ChannelLinkToken && relations.includes('user')
       ? { ...row, user: users.find((user) => user.id === row.userId) }
       : { ...row };
 
-  const readOne = (target: unknown, where: Record<string, any>) => {
+  const readOne = (
+    target: unknown,
+    where: Record<string, any>,
+    relations?: string[],
+  ) => {
     const row = tableOf(target).find((candidate) => matches(candidate, where));
-    return row ? hydrate(target, row) : null;
+    return row ? hydrate(target, row, relations) : null;
   };
 
   const operations = (name: string, undo: (() => void)[]) => ({
@@ -174,10 +183,13 @@ const fakeDatabase = (
       return { affected: matched.length };
     },
 
-    async findOne(target: unknown, options: { where: Record<string, any> }) {
+    async findOne(
+      target: unknown,
+      options: { where: Record<string, any>; relations?: string[] },
+    ) {
       log.push(`${name}:findOne`);
       await yieldTurn();
-      return readOne(target, options.where);
+      return readOne(target, options.where, options.relations);
     },
 
     async insert(target: unknown, values: Record<string, any>) {
@@ -221,10 +233,13 @@ const fakeDatabase = (
   };
 
   const repositoryFor = (target: unknown) => ({
-    async findOne(options: { where: Record<string, any> }) {
+    async findOne(options: {
+      where: Record<string, any>;
+      relations?: string[];
+    }) {
       log.push(`read:findOne`);
       await yieldTurn();
-      return readOne(target, options.where);
+      return readOne(target, options.where, options.relations);
     },
     async findOneBy(where: Record<string, any>) {
       log.push(`read:findOneBy`);
@@ -449,7 +464,12 @@ describe('TransactionService.redeemLinkToken', () => {
 
     const [first, ...rest] = answers;
     expect(first.status).toBe(400);
-    expect(first.body).toMatchObject({ message: INVALID_LINK_CODE_MESSAGE });
+    // One reason across all three, so the bot can act on it without being able
+    // to tell the three apart.
+    expect(first.body).toEqual({
+      reason: 'INVALID_LINK_CODE',
+      message: INVALID_LINK_CODE_MESSAGE,
+    });
     expect(rest.map(({ status, body }) => ({ status, body }))).toEqual(
       rest.map(() => ({ status: first.status, body: first.body })),
     );
@@ -548,6 +568,55 @@ describe('POST /transactions/channels/link-tokens/redeem', () => {
         userId: OWNER.id,
       },
     ]);
+  });
+
+  // What the bot really sends: it has no user to claim, so it sets no
+  // x-user-id at all. @Public() means the global guard never looks for one.
+  it('links with no x-user-id header at all', async () => {
+    const response = await request(app.getHttpServer())
+      .post(URL)
+      .set('x-service-key', 'service-key')
+      .send({ channel: 'TELEGRAM', chatId: OWNERS_CHAT, code: CODE })
+      .expect(201);
+
+    expect(response.body).toEqual({ userId: OWNER.id, account: OWNER.email });
+    expect(database.channels).toHaveLength(1);
+  });
+
+  // The wording is spelled out here rather than taken from the constants: this
+  // is the body another repository reads, and a reason it cannot import would
+  // be no contract at all.
+  it('names the reason when that account already has a chat', async () => {
+    database.channels.push(linkedChat({ chatId: ANOTHER_CHAT }));
+
+    const response = await post({
+      channel: 'TELEGRAM',
+      chatId: OWNERS_CHAT,
+      code: CODE,
+    }).expect(409);
+
+    expect(response.body).toEqual({
+      reason: 'ACCOUNT_ALREADY_LINKED',
+      message:
+        'That account already has another chat on this channel. Disconnect it first.',
+    });
+    expect(database.channels).toEqual([linkedChat({ chatId: ANOTHER_CHAT })]);
+  });
+
+  it('names a different reason when that chat belongs to another account', async () => {
+    database.channels.push(linkedChat({ userId: STRANGER.id }));
+
+    const response = await post({
+      channel: 'TELEGRAM',
+      chatId: OWNERS_CHAT,
+      code: CODE,
+    }).expect(409);
+
+    expect(response.body).toEqual({
+      reason: 'CHAT_LINKED_ELSEWHERE',
+      message: 'That chat is already linked to another account',
+    });
+    expect(database.channels).toHaveLength(1);
   });
 
   it.each([

@@ -28,6 +28,12 @@ import {
 
 const LINK_CODE_TTL_MS = 10 * 60 * 1000;
 
+// Each failure carries a `reason` as well as a message: the bot lives in
+// another repository, cannot import these constants, and both legitimate
+// states answer 409, so neither the status nor the English sentence can tell
+// it what to say. The three probe-resistant failures deliberately share one
+// reason, so the answer stays indistinguishable.
+
 // A code that does not exist, one that expired and one another chat already
 // spent all get this same answer: whoever is probing must not learn which of
 // the three it was.
@@ -411,7 +417,7 @@ export class TransactionService {
         if (!token) {
           throw new CodeNotClaimed();
         }
-        const account = token.user?.email ?? '';
+        const account = this.accountOf(token);
 
         try {
           await manager.insert(UserChannel, {
@@ -442,6 +448,21 @@ export class TransactionService {
   }
 
   /**
+   * The identifier the bot shows, so the person can see which account their
+   * chat ended up on. The foreign key guarantees the user, so a missing one
+   * means the relation was not loaded: fail instead of confirming a link to a
+   * blank account.
+   */
+  private accountOf(token: ChannelLinkToken): string {
+    if (!token.user?.email) {
+      throw new Error(
+        `channel_link_token ${token.id} was read without its user: the account cannot be named`,
+      );
+    }
+    return token.user.email;
+  }
+
+  /**
    * No code was claimed: it does not exist, it expired, or it was already
    * spent. Only one of those answers success — this very chat tapping the same
    * code again — and it has to be checked before the generic error, or the
@@ -462,11 +483,14 @@ export class TransactionService {
         chatId,
       });
       if (existing && existing.userId === token.userId) {
-        return { userId: token.userId, account: token.user?.email ?? '' };
+        return { userId: token.userId, account: this.accountOf(token) };
       }
     }
 
-    throw new BadRequestException(INVALID_LINK_CODE_MESSAGE);
+    throw new BadRequestException({
+      reason: 'INVALID_LINK_CODE',
+      message: INVALID_LINK_CODE_MESSAGE,
+    });
   }
 
   /**
@@ -488,12 +512,18 @@ export class TransactionService {
       if (existing.userId === collision.userId) {
         return { userId: collision.userId, account: collision.account };
       }
-      throw new ConflictException(CHAT_LINKED_ELSEWHERE_MESSAGE);
+      throw new ConflictException({
+        reason: 'CHAT_LINKED_ELSEWHERE',
+        message: CHAT_LINKED_ELSEWHERE_MESSAGE,
+      });
     }
 
     // Nothing on this chat, so it was the one-chat-per-account index. The
     // stored chat stays: a leaked code must not displace the legitimate one.
-    throw new ConflictException(ACCOUNT_ALREADY_LINKED_MESSAGE);
+    throw new ConflictException({
+      reason: 'ACCOUNT_ALREADY_LINKED',
+      message: ACCOUNT_ALREADY_LINKED_MESSAGE,
+    });
   }
 
   deleteUserChannel(id: number, userId: number) {
