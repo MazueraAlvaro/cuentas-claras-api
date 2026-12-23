@@ -307,6 +307,11 @@ nueva**: `TELEGRAM_BOT_USERNAME`, con el usuario real del bot (el que va en
 API y el bot. Sin ella, `createLinkToken` lanza y la pantalla de ajustes no
 puede generar nada.
 
+**Orden de despliegue obligatorio: primero el API, después el front.** La
+pantalla de ajustes cuenta la caducidad a partir de `expiresInSeconds`, que
+solo devuelve el API nuevo. Si se despliega el front contra un API viejo, la
+cuenta atrás se rompe.
+
 El código tolera lo que es razonable pegar —una arroba delante, espacios
 alrededor, `t.me/` o `https://t.me/` y una barra final—, pero el valor que debe
 escribirse es el nombre a secas.
