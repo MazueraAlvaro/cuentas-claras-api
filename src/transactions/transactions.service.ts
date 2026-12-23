@@ -1,8 +1,13 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transaction } from 'src/database/entities/transaction.entity';
 import { TransactionDTO } from './dto/transaction.dto';
-import { IsNull, Not, Repository } from 'typeorm';
+import { DataSource, IsNull, MoreThan, Not, Repository } from 'typeorm';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { TxChannel, TxParsedEvent } from 'src/events/tx-parsed.event';
 import { RmqContext } from '@nestjs/microservices';
@@ -11,7 +16,67 @@ import { CreateTransactionDTO } from './dto/create-transaction.dto';
 import { CreateCreditCardDTO } from './dto/create-credit-card.dto';
 import { UpdateCreditCardDTO } from './dto/update-credit-card.dto';
 import { UserChannel } from 'src/database/entities/user-channel.entity';
-import { CreateUserChannelDTO } from './dto/create-user-channel.dto';
+import { RedeemLinkTokenDTO } from './dto/redeem-link-token.dto';
+import { ConfigService } from '@nestjs/config';
+import { ChannelLinkToken } from 'src/database/entities/channel-link-token.entity';
+import {
+  generateLinkCode,
+  hashLinkCode,
+  normalizeBotUsername,
+  normalizeLinkCode,
+} from './channel-link.util';
+
+export const LINK_CODE_TTL_MS = 10 * 60 * 1000;
+
+// Each failure carries a `reason` as well as a message: the bot lives in
+// another repository, cannot import these constants, and both legitimate
+// states answer 409, so neither the status nor the English sentence can tell
+// it what to say. The three probe-resistant failures deliberately share one
+// reason, so the answer stays indistinguishable.
+
+// A code that does not exist, one that expired and one another chat already
+// spent all get this same answer: whoever is probing must not learn which of
+// the three it was.
+export const INVALID_LINK_CODE_MESSAGE = 'Invalid or expired link code';
+
+// These two are legitimate states the person can understand and resolve, so
+// each says what it is.
+export const CHAT_LINKED_ELSEWHERE_MESSAGE =
+  'That chat is already linked to another account';
+export const ACCOUNT_ALREADY_LINKED_MESSAGE =
+  'That account already has another chat on this channel. Disconnect it first.';
+
+/** The conditional UPDATE claimed no code, so there is nothing to link. */
+class CodeNotClaimed extends Error {}
+
+/**
+ * The link could not be inserted because one of the unique indexes of
+ * `user_channel` fired. Thrown so the transaction rolls back before the answer
+ * is decided; it carries what the claimed code said, which the rollback undoes
+ * in the table but not here.
+ */
+class ChannelCollision extends Error {
+  constructor(
+    readonly userId: number,
+    readonly account: string,
+  ) {
+    super('user_channel unique index collision');
+  }
+}
+
+// MySQL reports a unique-index collision as ER_DUP_ENTRY. TypeORM copies the
+// driver's own properties onto QueryFailedError, so the code can show up in
+// either place.
+function isDuplicateEntryError(error: unknown): boolean {
+  const failure = error as {
+    code?: unknown;
+    driverError?: { code?: unknown };
+  };
+  return (
+    failure?.driverError?.code === 'ER_DUP_ENTRY' ||
+    failure?.code === 'ER_DUP_ENTRY'
+  );
+}
 
 @Injectable()
 export class TransactionService {
@@ -24,6 +89,10 @@ export class TransactionService {
     private readonly transactionCategoryRepository: Repository<TransactionCategory>,
     @InjectRepository(UserChannel)
     private readonly userChannelRepository: Repository<UserChannel>,
+    @InjectRepository(ChannelLinkToken)
+    private readonly linkTokenRepository: Repository<ChannelLinkToken>,
+    private readonly dataSource: DataSource,
+    private readonly configService: ConfigService,
   ) {}
 
   async registerTransaction(transactionDTO: TransactionDTO, userId: number) {
@@ -272,8 +341,196 @@ export class TransactionService {
     return this.userChannelRepository.findBy({ userId });
   }
 
-  createUserChannel(dto: CreateUserChannelDTO, userId: number) {
-    return this.userChannelRepository.save({ ...dto, userId });
+  /**
+   * Issues the single-use code a signed-in person takes to the bot to link
+   * their chat. The clear code is only ever returned here; the table keeps its
+   * hash.
+   */
+  async createLinkToken(
+    userId: number,
+    channel: TxChannel,
+  ): Promise<{
+    code: string;
+    link: string;
+    expiresAt: Date;
+    expiresInSeconds: number;
+  }> {
+    // Fail here: a t.me link without the bot name would only break inside
+    // Telegram, far from the cause.
+    const botUsername = normalizeBotUsername(
+      this.configService.get<string>('TELEGRAM_BOT_USERNAME') ?? '',
+    );
+    if (!botUsername) {
+      throw new Error(
+        'TELEGRAM_BOT_USERNAME is not set: it is needed to build the https://t.me/<bot> link that connects a Telegram chat',
+      );
+    }
+
+    const code = generateLinkCode();
+    const expiresAt = new Date(Date.now() + LINK_CODE_TTL_MS);
+
+    // Earlier codes are deleted, not marked used: usedAt means redeemed.
+    await this.linkTokenRepository.delete({ userId, channel });
+    await this.linkTokenRepository.save({
+      userId,
+      channel,
+      tokenHash: hashLinkCode(code),
+      expiresAt,
+    });
+
+    return {
+      code,
+      link: `https://t.me/${botUsername}?start=${code}`,
+      expiresAt,
+      // For countdowns: unlike expiresAt, it does not depend on the device clock.
+      expiresInSeconds: LINK_CODE_TTL_MS / 1000,
+    };
+  }
+
+  /**
+   * Turns a code plus the chat the bot actually observed into a link. The
+   * account always comes from the code: nothing the caller sends chooses it.
+   */
+  async redeemLinkToken(
+    dto: RedeemLinkTokenDTO,
+  ): Promise<{ userId: number; account: string }> {
+    const { channel, chatId } = dto;
+    const tokenHash = hashLinkCode(normalizeLinkCode(dto.code));
+
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const now = new Date();
+        // Claiming the code with one conditional UPDATE is what serialises two
+        // simultaneous redemptions. A SELECT followed by an UPDATE would let
+        // both read it as unused, and the account would end with two chats.
+        const claimed = await manager.update(
+          ChannelLinkToken,
+          {
+            tokenHash,
+            channel,
+            usedAt: IsNull(),
+            expiresAt: MoreThan(now),
+          },
+          { usedAt: now },
+        );
+        if (claimed.affected !== 1) {
+          throw new CodeNotClaimed();
+        }
+
+        const token = await manager.findOne(ChannelLinkToken, {
+          where: { tokenHash, channel },
+          relations: ['user'],
+        });
+        if (!token) {
+          throw new CodeNotClaimed();
+        }
+        const account = this.accountOf(token);
+
+        try {
+          await manager.insert(UserChannel, {
+            channel,
+            chatId,
+            userId: token.userId,
+          });
+        } catch (error) {
+          if (isDuplicateEntryError(error)) {
+            // Throwing rolls the claim back, which both frees the code and
+            // leaves the row that collided readable as it really stands.
+            throw new ChannelCollision(token.userId, account);
+          }
+          throw error;
+        }
+
+        return { userId: token.userId, account };
+      });
+    } catch (error) {
+      if (error instanceof CodeNotClaimed) {
+        return this.answerUnclaimedCode(tokenHash, channel, chatId);
+      }
+      if (error instanceof ChannelCollision) {
+        return this.answerChannelCollision(error, channel, chatId);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The identifier the bot shows, so the person can see which account their
+   * chat ended up on. The foreign key guarantees the user, so a missing one
+   * means the relation was not loaded: fail instead of confirming a link to a
+   * blank account.
+   */
+  private accountOf(token: ChannelLinkToken): string {
+    if (!token.user?.email) {
+      throw new Error(
+        `channel_link_token ${token.id} was read without its user: the account cannot be named`,
+      );
+    }
+    return token.user.email;
+  }
+
+  /**
+   * No code was claimed: it does not exist, it expired, or it was already
+   * spent. Only one of those answers success — this very chat tapping the same
+   * code again — and it has to be checked before the generic error, or the
+   * owner's second tap would fail.
+   */
+  private async answerUnclaimedCode(
+    tokenHash: string,
+    channel: TxChannel,
+    chatId: string,
+  ): Promise<{ userId: number; account: string }> {
+    const token = await this.linkTokenRepository.findOne({
+      where: { tokenHash, channel },
+      relations: ['user'],
+    });
+    if (token) {
+      const existing = await this.userChannelRepository.findOneBy({
+        channel,
+        chatId,
+      });
+      if (existing && existing.userId === token.userId) {
+        return { userId: token.userId, account: this.accountOf(token) };
+      }
+    }
+
+    throw new BadRequestException({
+      reason: 'INVALID_LINK_CODE',
+      message: INVALID_LINK_CODE_MESSAGE,
+    });
+  }
+
+  /**
+   * Read after the rollback, so what the unique index objected to is read as it
+   * really stands.
+   */
+  private async answerChannelCollision(
+    collision: ChannelCollision,
+    channel: TxChannel,
+    chatId: string,
+  ): Promise<{ userId: number; account: string }> {
+    const existing = await this.userChannelRepository.findOneBy({
+      channel,
+      chatId,
+    });
+
+    if (existing) {
+      // Same chat, same account: the link this redemption wanted is there.
+      if (existing.userId === collision.userId) {
+        return { userId: collision.userId, account: collision.account };
+      }
+      throw new ConflictException({
+        reason: 'CHAT_LINKED_ELSEWHERE',
+        message: CHAT_LINKED_ELSEWHERE_MESSAGE,
+      });
+    }
+
+    // Nothing on this chat, so it was the one-chat-per-account index. The
+    // stored chat stays: a leaked code must not displace the legitimate one.
+    throw new ConflictException({
+      reason: 'ACCOUNT_ALREADY_LINKED',
+      message: ACCOUNT_ALREADY_LINKED_MESSAGE,
+    });
   }
 
   deleteUserChannel(id: number, userId: number) {
