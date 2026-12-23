@@ -586,6 +586,19 @@ describe('POST /transactions/channels/link-tokens/redeem', () => {
   // The wording is spelled out here rather than taken from the constants: this
   // is the body another repository reads, and a reason it cannot import would
   // be no contract at all.
+  it('names the reason when the code does not work', async () => {
+    const response = await post({
+      channel: 'TELEGRAM',
+      chatId: OWNERS_CHAT,
+      code: 'ZZZZZZZZZZ',
+    }).expect(400);
+
+    expect(response.body).toEqual({
+      reason: 'INVALID_LINK_CODE',
+      message: 'Invalid or expired link code',
+    });
+  });
+
   it('names the reason when that account already has a chat', async () => {
     database.channels.push(linkedChat({ chatId: ANOTHER_CHAT }));
 

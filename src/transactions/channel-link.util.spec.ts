@@ -2,6 +2,7 @@ import {
   generateLinkCode,
   hashLinkCode,
   LINK_CODE_ALPHABET,
+  normalizeBotUsername,
   normalizeLinkCode,
 } from './channel-link.util';
 
@@ -41,5 +42,36 @@ describe('hashLinkCode', () => {
     );
     expect(hashLinkCode('ABCDEFGHJK')).toBe(hashLinkCode('ABCDEFGHJK'));
     expect(hashLinkCode('ABCDEFGHJK')).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe('normalizeBotUsername', () => {
+  it.each([
+    'cuentas_bot',
+    '@cuentas_bot',
+    ' t.me/cuentas_bot/ ',
+    'https://t.me/cuentas_bot',
+  ])('reduces %j to the bare username', (raw) => {
+    expect(normalizeBotUsername(raw)).toBe('cuentas_bot');
+  });
+
+  // Nothing to complain about here: the caller says it is not set.
+  it.each(['', '  ', ' @ '])('leaves %j empty', (raw) => {
+    expect(normalizeBotUsername(raw)).toBe('');
+  });
+
+  it.each([
+    '@ x_bot',
+    '"cuentas_bot"',
+    "'cuentas_bot'",
+    'telegram.me/cuentas_bot',
+    'tg://resolve?domain=cuentas_bot',
+    'https://t.me/cuentas_bot?start=abc',
+    'cuentas bot',
+  ])('refuses %j, naming the variable and the value', (raw) => {
+    expect(() => normalizeBotUsername(raw)).toThrow(
+      /TELEGRAM_BOT_USERNAME.*letters, digits and underscores/,
+    );
+    expect(() => normalizeBotUsername(raw)).toThrow(JSON.stringify(raw));
   });
 });
