@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 import { CurrentUser } from 'src/auth/current-user.decorator';
 import { User } from 'src/database/entities/user.entity';
 import { AccumulatedService } from './accumulates.service';
@@ -24,7 +24,9 @@ export class AccumulatedController {
   findByExpense(
     @Query('from') fromDate: string,
     @Query('to') toDate: string,
-    @Param('expenseId') expenseId: number,
+    // El ValidationPipe global va sin `transform`, así que sin esto el id
+    // llegaría como cadena y la consulta se haría con '10' en vez de 10.
+    @Param('expenseId', ParseIntPipe) expenseId: number,
     @CurrentUser() user: User,
   ) {
     return this.accumulatedService.getExpenseAccumulated(
