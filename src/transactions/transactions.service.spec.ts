@@ -116,6 +116,85 @@ describe('TransactionService.updateCreditCard', () => {
     expect(updated.name).toBe('VISA BdO');
     expect(updated.closingDay).toBe(9);
   });
+
+  describe('archived', () => {
+    const activeCard = () => ({
+      id: 1,
+      userId: USER_ID,
+      name: 'VISA BdO',
+      closingDay: 16,
+      archivedAt: null,
+    });
+
+    beforeEach(() => {
+      creditCardRepository.findOneBy.mockResolvedValue(activeCard());
+    });
+
+    it('archived true escribe la fecha del servidor', async () => {
+      const antes = Date.now();
+      const card = await service.updateCreditCard(
+        1,
+        { archived: true },
+        USER_ID,
+      );
+      expect(card.archivedAt.getTime()).toBeGreaterThanOrEqual(antes);
+      expect(card).toMatchObject({ name: 'VISA BdO', closingDay: 16 });
+      expect(card).not.toHaveProperty('archived');
+    });
+
+    it('archived false la deja activa', async () => {
+      creditCardRepository.findOneBy.mockResolvedValue({
+        ...activeCard(),
+        archivedAt: new Date('2026-01-01T00:00:00Z'),
+      });
+      const card = await service.updateCreditCard(
+        1,
+        { archived: false },
+        USER_ID,
+      );
+      expect(card.archivedAt).toBeNull();
+    });
+
+    // Punto 2 de Review Focus.
+    it('archived false sobre una activa no falla ni toca los demas campos', async () => {
+      const card = await service.updateCreditCard(
+        1,
+        { archived: false },
+        USER_ID,
+      );
+      expect(card).toMatchObject({
+        name: 'VISA BdO',
+        closingDay: 16,
+        archivedAt: null,
+      });
+      expect(card).not.toHaveProperty('archived');
+    });
+
+    // @IsOptional deja pasar null, y null no es una orden de recuperarla.
+    it('archived null no recupera una archivada', async () => {
+      const archivedAt = new Date('2026-01-01T00:00:00Z');
+      creditCardRepository.findOneBy.mockResolvedValue({
+        ...activeCard(),
+        archivedAt,
+      });
+      const card = await service.updateCreditCard(
+        1,
+        { archived: null },
+        USER_ID,
+      );
+      expect(card.archivedAt).toBe(archivedAt);
+    });
+
+    it('no envia archivedAt al cuerpo guardado cuando archived no viene', async () => {
+      creditCardRepository.findOneBy.mockResolvedValue({
+        id: 1,
+        userId: USER_ID,
+        name: 'VISA BdO',
+      });
+      const card = await service.updateCreditCard(1, { name: 'Otro' }, USER_ID);
+      expect(card.archivedAt).toBeUndefined();
+    });
+  });
 });
 
 describe('TransactionService.resolveUserByChannel', () => {

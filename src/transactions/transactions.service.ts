@@ -198,10 +198,17 @@ export class TransactionService {
 
     // Assign only the keys the caller actually sent. Spreading the DTO would
     // write undefined over stored columns for every field omitted.
-    for (const [key, value] of Object.entries(dto)) {
+    const { archived, ...columns } = dto;
+    for (const [key, value] of Object.entries(columns)) {
       if (value !== undefined) {
         card[key] = value;
       }
+    }
+
+    // archived is not a column: it is stored as the server's date. Checked by
+    // type because @IsOptional lets null through, and null must not restore.
+    if (typeof archived === 'boolean') {
+      card.archivedAt = archived ? new Date() : null;
     }
 
     return this.creditCardRepository.save(card);

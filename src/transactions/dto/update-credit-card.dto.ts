@@ -43,4 +43,9 @@ export class UpdateCreditCardDTO {
   @IsOptional()
   @IsBoolean()
   isAccount?: boolean;
+
+  // Not a column: the service translates it into archivedAt.
+  @IsOptional()
+  @IsBoolean()
+  archived?: boolean;
 }
