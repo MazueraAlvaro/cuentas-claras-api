@@ -36,6 +36,11 @@ export class CreditCard {
     @Column({ default: false })
     isAccount: boolean;
 
+    // Nulo mientras la tarjeta está en uso. La fecha dice desde cuándo se dejó
+    // de usar, y la pone el servidor: el reloj del cliente puede estar mal.
+    @Column({ type: 'datetime', nullable: true })
+    archivedAt: Date | null;
+
     @OneToMany(() => Transaction, (transaction) => transaction.creditCard)
     transactions: Transaction[];
 

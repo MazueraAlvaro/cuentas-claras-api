@@ -1,9 +1,13 @@
-import { INestApplication, NotFoundException } from '@nestjs/common';
+import {
+  INestApplication,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull } from 'typeorm';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Transaction } from 'src/database/entities/transaction.entity';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
@@ -111,6 +115,99 @@ describe('TransactionService.updateCreditCard', () => {
 
     expect(updated.name).toBe('VISA BdO');
     expect(updated.closingDay).toBe(9);
+  });
+
+  describe('archived', () => {
+    const activeCard = () => ({
+      id: 1,
+      userId: USER_ID,
+      name: 'VISA BdO',
+      closingDay: 16,
+      archivedAt: null,
+    });
+
+    beforeEach(() => {
+      creditCardRepository.findOneBy.mockResolvedValue(activeCard());
+    });
+
+    it('archived true escribe la fecha del servidor', async () => {
+      const antes = Date.now();
+      const card = await service.updateCreditCard(
+        1,
+        { archived: true },
+        USER_ID,
+      );
+      expect(card.archivedAt.getTime()).toBeGreaterThanOrEqual(antes);
+      expect(card).toMatchObject({ name: 'VISA BdO', closingDay: 16 });
+      expect(card).not.toHaveProperty('archived');
+    });
+
+    it('esconder una ya oculta conserva la fecha original', async () => {
+      const archivedAt = new Date('2026-03-05T00:00:00Z');
+      creditCardRepository.findOneBy.mockResolvedValue({
+        ...activeCard(),
+        archivedAt,
+      });
+      const card = await service.updateCreditCard(
+        1,
+        { archived: true },
+        USER_ID,
+      );
+      expect(card.archivedAt).toBe(archivedAt);
+    });
+
+    it('archived false la deja activa', async () => {
+      creditCardRepository.findOneBy.mockResolvedValue({
+        ...activeCard(),
+        archivedAt: new Date('2026-01-01T00:00:00Z'),
+      });
+      const card = await service.updateCreditCard(
+        1,
+        { archived: false },
+        USER_ID,
+      );
+      expect(card.archivedAt).toBeNull();
+    });
+
+    // Punto 2 de Review Focus.
+    it('archived false sobre una activa no falla ni toca los demas campos', async () => {
+      const card = await service.updateCreditCard(
+        1,
+        { archived: false },
+        USER_ID,
+      );
+      expect(card).toMatchObject({
+        name: 'VISA BdO',
+        closingDay: 16,
+        archivedAt: null,
+      });
+      expect(card).not.toHaveProperty('archived');
+    });
+
+    // @IsOptional deja pasar null, y null no es una orden de recuperarla.
+    it('archived null no recupera una archivada', async () => {
+      const archivedAt = new Date('2026-01-01T00:00:00Z');
+      creditCardRepository.findOneBy.mockResolvedValue({
+        ...activeCard(),
+        archivedAt,
+      });
+      const card = await service.updateCreditCard(
+        1,
+        { archived: null },
+        USER_ID,
+      );
+      expect(card.archivedAt).toBe(archivedAt);
+    });
+
+    it('no envia archivedAt al cuerpo guardado cuando archived no viene', async () => {
+      creditCardRepository.findOneBy.mockResolvedValue({
+        id: 1,
+        userId: USER_ID,
+        name: 'VISA BdO',
+      });
+      const card = await service.updateCreditCard(1, { name: 'Otro' }, USER_ID);
+      expect(card.archivedAt).toBeUndefined();
+    });
   });
 });
 
@@ -303,5 +400,277 @@ describe('TransactionService.registerTransactionFromQueue', () => {
 
     expect(values).toHaveBeenCalledTimes(1);
     expect(values.mock.calls[0][0].userId).toBeUndefined();
+  });
+});
+
+describe('TransactionService.getCreditCards', () => {
+  let service: TransactionService;
+  let creditCardRepository: { find: jest.Mock };
+
+  beforeEach(async () => {
+    creditCardRepository = { find: jest.fn().mockResolvedValue([]) };
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
+        { provide: ConfigService, useValue: {} },
+        { provide: getRepositoryToken(Transaction), useValue: {} },
+        {
+          provide: getRepositoryToken(CreditCard),
+          useValue: creditCardRepository,
+        },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        { provide: getRepositoryToken(UserChannel), useValue: {} },
+      ],
+    }).compile();
+    service = moduleRef.get(TransactionService);
+  });
+
+  it('por defecto devuelve solo las activas', async () => {
+    await service.getCreditCards(USER_ID, false);
+    expect(creditCardRepository.find).toHaveBeenCalledWith({
+      where: { userId: USER_ID, archivedAt: IsNull() },
+      relations: ['transactions'],
+    });
+  });
+
+  it('con includeArchived devuelve todas', async () => {
+    await service.getCreditCards(USER_ID, true);
+    expect(creditCardRepository.find).toHaveBeenCalledWith({
+      where: { userId: USER_ID },
+      relations: ['transactions'],
+    });
+  });
+});
+
+// Over HTTP: how the query string turns into includeArchived, and that the
+// history route keeps seeing hidden cards.
+describe('GET /transactions cards over HTTP (getCreditCards, by-cards)', () => {
+  const cards = [
+    { id: 1, userId: USER_ID, archivedAt: null, transactions: [] },
+    {
+      id: 2,
+      userId: USER_ID,
+      archivedAt: new Date('2026-06-01T00:00:00Z'),
+      transactions: [],
+    },
+  ].map((card) => ({
+    ...card,
+    transactions: [{ amount: 1000, datetime: new Date('2026-03-01') }],
+  }));
+  // Every condition given to the query builder, to tell whether any of them
+  // filters on archivedAt: the fake itself cannot apply a WHERE.
+  const conditions = jest.fn();
+  const queryBuilder = {
+    where: (...args: unknown[]) => (conditions(...args), queryBuilder),
+    andWhere: (...args: unknown[]) => (conditions(...args), queryBuilder),
+    leftJoinAndSelect: (...args: unknown[]) => (
+      conditions(...args),
+      queryBuilder
+    ),
+    getMany: () => Promise.resolve(cards),
+  };
+  let app: INestApplication;
+  let serviceSpy: jest.SpyInstance;
+
+  const get = (url: string) =>
+    request(app.getHttpServer())
+      .get(url)
+      .set('x-service-key', 'service-key')
+      .set('x-user-id', String(USER_ID));
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [TransactionsController],
+      providers: [
+        TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
+        { provide: getRepositoryToken(Transaction), useValue: {} },
+        {
+          provide: getRepositoryToken(CreditCard),
+          useValue: {
+            find: () => Promise.resolve([]),
+            createQueryBuilder: () => queryBuilder,
+          },
+        },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        { provide: getRepositoryToken(UserChannel), useValue: {} },
+        {
+          provide: getRepositoryToken(User),
+          useValue: { findOneBy: () => Promise.resolve({ id: USER_ID }) },
+        },
+        { provide: ConfigService, useValue: { get: () => 'service-key' } },
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+      ],
+    }).compile();
+    serviceSpy = jest.spyOn(
+      moduleRef.get(TransactionService),
+      'getCreditCards',
+    );
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(new ValidationPipe());
+    await app.init();
+  });
+
+  beforeEach(() => jest.clearAllMocks());
+
+  afterAll(() => app.close());
+
+  it('pide solo las activas sin el parámetro', async () => {
+    await get('/api/transactions/credit-cards').expect(200);
+    expect(serviceSpy).toHaveBeenCalledWith(USER_ID, false);
+  });
+
+  it('pide todas con ?includeArchived=true', async () => {
+    await get('/api/transactions/credit-cards?includeArchived=true').expect(
+      200,
+    );
+    expect(serviceSpy).toHaveBeenCalledWith(USER_ID, true);
+  });
+
+  it.each(['1', 'TRUE', 'yes', ''])(
+    'trata ?includeArchived=%p como falso',
+    async (valor) => {
+      await get(
+        `/api/transactions/credit-cards?includeArchived=${valor}`,
+      ).expect(200);
+      expect(serviceSpy).toHaveBeenCalledWith(USER_ID, false);
+    },
+  );
+
+  it('/by-cards incluye las archivadas, con su archivedAt', async () => {
+    const cuerpo = await get(
+      '/api/transactions/by-cards?from=2026-01-01&to=2026-12-31',
+    ).expect(200);
+
+    expect(cuerpo.body).toHaveLength(2);
+    expect(cuerpo.body.map((c) => c.archivedAt)).toEqual([
+      null,
+      expect.any(String),
+    ]);
+    expect(conditions).toHaveBeenCalled();
+    expect(JSON.stringify(conditions.mock.calls)).not.toContain('archivedAt');
+  });
+});
+
+// Over HTTP on purpose: the ValidationPipe has no whitelist, so whatever the
+// body carries reaches the service.
+describe('PATCH and POST /transactions/credit-cards', () => {
+  const storedCard = () => ({
+    id: 1,
+    userId: USER_ID,
+    name: 'VISA BdO',
+    closingDay: 16,
+    archivedAt: null,
+  });
+  const repository = { findOneBy: jest.fn(), save: jest.fn((c) => c) };
+  let app: INestApplication;
+
+  const patch = (body: object) =>
+    request(app.getHttpServer())
+      .patch('/api/transactions/credit-cards/1')
+      .set('x-service-key', 'service-key')
+      .set('x-user-id', String(USER_ID))
+      .send(body)
+      .expect(200);
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [TransactionsController],
+      providers: [
+        TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
+        { provide: getRepositoryToken(Transaction), useValue: {} },
+        { provide: getRepositoryToken(CreditCard), useValue: repository },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        { provide: getRepositoryToken(UserChannel), useValue: {} },
+        {
+          provide: getRepositoryToken(User),
+          useValue: { findOneBy: () => Promise.resolve({ id: USER_ID }) },
+        },
+        { provide: ConfigService, useValue: { get: () => 'service-key' } },
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(new ValidationPipe());
+    await app.init();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    repository.findOneBy.mockResolvedValue(storedCard());
+  });
+
+  afterAll(() => app.close());
+
+  it('ignora userId, id y archivedAt del cuerpo', async () => {
+    await patch({
+      name: 'Otro',
+      userId: OTHER_USER_ID,
+      id: 2,
+      archivedAt: '2020-01-01T00:00:00.000Z',
+    });
+
+    expect(repository.save).toHaveBeenCalledWith({
+      ...storedCard(),
+      name: 'Otro',
+    });
+  });
+
+  it('escribe todas las columnas editables', async () => {
+    const editable = {
+      lastDigits: '9876',
+      bank: 'Otro banco',
+      franchise: 'AMEX',
+      limit: 5000,
+      closingDay: 3,
+      name: 'Nueva',
+      isAccount: true,
+    };
+
+    await patch(editable);
+
+    expect(repository.save).toHaveBeenCalledWith({
+      ...storedCard(),
+      ...editable,
+    });
+  });
+
+  // save() updates the row whose id it is given, so a body carrying another
+  // card's id must reach it without one.
+  it('POST crea una tarjeta nueva aunque el cuerpo traiga id ajeno', async () => {
+    const editable = {
+      lastDigits: '9876',
+      bank: 'Otro banco',
+      franchise: 'AMEX',
+      limit: 5000,
+      closingDay: 3,
+      name: 'Nueva',
+      isAccount: true,
+    };
+
+    await request(app.getHttpServer())
+      .post('/api/transactions/credit-cards')
+      .set('x-service-key', 'service-key')
+      .set('x-user-id', String(USER_ID))
+      .send({
+        ...editable,
+        id: 2,
+        userId: OTHER_USER_ID,
+        archivedAt: '2020-01-01T00:00:00.000Z',
+      })
+      .expect(201);
+
+    expect(repository.save).toHaveBeenCalledTimes(1);
+    expect(repository.save.mock.calls[0][0]).toStrictEqual({
+      ...editable,
+      userId: USER_ID,
+    });
   });
 });

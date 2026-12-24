@@ -49,6 +49,22 @@ describe('UpdateCreditCardDTO', () => {
     expect(await errorsFor(UpdateCreditCardDTO, { closingDay: 5 })).toEqual([]);
   });
 
+  // Strict on purpose: without forbidNonWhitelisted an undeclared property
+  // passes, and this would hold even if the DTO had never heard of archived.
+  it('acepta archived', async () => {
+    const errors = await validate(
+      plainToInstance(UpdateCreditCardDTO, { archived: true }),
+      { whitelist: true, forbidNonWhitelisted: true },
+    );
+    expect(errors.map((e) => e.property)).toEqual([]);
+  });
+
+  it('rechaza archived que no sea booleano', async () => {
+    expect(await errorsFor(UpdateCreditCardDTO, { archived: 'si' })).toEqual([
+      'archived',
+    ]);
+  });
+
   it.each([0, -1, 32])('rejects closingDay %p', async (closingDay) => {
     expect(await errorsFor(UpdateCreditCardDTO, { closingDay })).toContain(
       'closingDay',
@@ -71,7 +87,8 @@ describe.each([
   // Without forbidNonWhitelisted an undeclared property passes silently, and
   // the "accepts" cases would hold even if the DTO had never heard of it.
   async function strictErrorsFor(payload: object) {
-    const errors = await validate(plainToInstance(cls, payload) as object, {
+    const instance = plainToInstance<object, object>(cls, payload);
+    const errors = await validate(instance, {
       whitelist: true,
       forbidNonWhitelisted: true,
     });

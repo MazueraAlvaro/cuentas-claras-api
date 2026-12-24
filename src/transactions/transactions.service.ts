@@ -78,6 +78,32 @@ function isDuplicateEntryError(error: unknown): boolean {
   );
 }
 
+// What a request body may write on a card. The list is explicit because the
+// global ValidationPipe has no whitelist: the body can carry anything,
+// including id or userId.
+const EDITABLE_CARD_COLUMNS = [
+  'lastDigits',
+  'bank',
+  'franchise',
+  'limit',
+  'closingDay',
+  'name',
+  'isAccount',
+] as const;
+
+// Only the keys the caller actually sent: an omitted field must not write
+// undefined over a stored column.
+function pickEditableColumns(
+  dto: CreateCreditCardDTO | UpdateCreditCardDTO,
+): Partial<CreditCard> {
+  return Object.fromEntries(
+    EDITABLE_CARD_COLUMNS.filter((key) => dto[key] !== undefined).map((key) => [
+      key,
+      dto[key],
+    ]),
+  );
+}
+
 @Injectable()
 export class TransactionService {
   constructor(
@@ -165,15 +191,20 @@ export class TransactionService {
     return transaction;
   }
 
-  getCreditCards(userId: number) {
+  // Hidden cards are only left out of this list, the one used to pick a card
+  // for a new charge. History and budget queries keep seeing them.
+  getCreditCards(userId: number, includeArchived: boolean) {
     return this.creditCardRepository.find({
-      where: { userId },
+      where: { userId, ...(!includeArchived && { archivedAt: IsNull() }) },
       relations: ['transactions'],
     });
   }
 
   createCreditCard(dto: CreateCreditCardDTO, userId: number) {
-    return this.creditCardRepository.save({ ...dto, userId });
+    return this.creditCardRepository.save({
+      ...pickEditableColumns(dto),
+      userId,
+    });
   }
 
   /**
@@ -194,12 +225,14 @@ export class TransactionService {
       throw new NotFoundException(`Credit card ${id} not found`);
     }
 
-    // Assign only the keys the caller actually sent. Spreading the DTO would
-    // write undefined over stored columns for every field omitted.
-    for (const [key, value] of Object.entries(dto)) {
-      if (value !== undefined) {
-        card[key] = value;
-      }
+    Object.assign(card, pickEditableColumns(dto));
+
+    // archived is not a column: it is stored as the server's date. Checked by
+    // type because @IsOptional lets null through, and null must not restore.
+    const { archived } = dto;
+    if (typeof archived === 'boolean') {
+      if (archived) card.archivedAt ??= new Date();
+      else card.archivedAt = null;
     }
 
     return this.creditCardRepository.save(card);
