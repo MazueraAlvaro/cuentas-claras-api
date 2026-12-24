@@ -544,7 +544,7 @@ describe('GET /transactions cards over HTTP (getCreditCards, by-cards)', () => {
 
 // Over HTTP on purpose: the ValidationPipe has no whitelist, so whatever the
 // body carries reaches the service.
-describe('PATCH /transactions/credit-cards/:id', () => {
+describe('PATCH and POST /transactions/credit-cards', () => {
   const storedCard = () => ({
     id: 1,
     userId: USER_ID,
@@ -625,6 +625,38 @@ describe('PATCH /transactions/credit-cards/:id', () => {
     expect(repository.save).toHaveBeenCalledWith({
       ...storedCard(),
       ...editable,
+    });
+  });
+
+  // save() updates the row whose id it is given, so a body carrying another
+  // card's id must reach it without one.
+  it('POST crea una tarjeta nueva aunque el cuerpo traiga id ajeno', async () => {
+    const editable = {
+      lastDigits: '9876',
+      bank: 'Otro banco',
+      franchise: 'AMEX',
+      limit: 5000,
+      closingDay: 3,
+      name: 'Nueva',
+      isAccount: true,
+    };
+
+    await request(app.getHttpServer())
+      .post('/api/transactions/credit-cards')
+      .set('x-service-key', 'service-key')
+      .set('x-user-id', String(USER_ID))
+      .send({
+        ...editable,
+        id: 2,
+        userId: OTHER_USER_ID,
+        archivedAt: '2020-01-01T00:00:00.000Z',
+      })
+      .expect(201);
+
+    expect(repository.save).toHaveBeenCalledTimes(1);
+    expect(repository.save.mock.calls[0][0]).toStrictEqual({
+      ...editable,
+      userId: USER_ID,
     });
   });
 });

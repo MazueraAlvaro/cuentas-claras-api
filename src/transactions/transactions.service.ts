@@ -78,6 +78,32 @@ function isDuplicateEntryError(error: unknown): boolean {
   );
 }
 
+// What a request body may write on a card. The list is explicit because the
+// global ValidationPipe has no whitelist: the body can carry anything,
+// including id or userId.
+const EDITABLE_CARD_COLUMNS = [
+  'lastDigits',
+  'bank',
+  'franchise',
+  'limit',
+  'closingDay',
+  'name',
+  'isAccount',
+] as const;
+
+// Only the keys the caller actually sent: an omitted field must not write
+// undefined over a stored column.
+function pickEditableColumns(
+  dto: CreateCreditCardDTO | UpdateCreditCardDTO,
+): Partial<CreditCard> {
+  return Object.fromEntries(
+    EDITABLE_CARD_COLUMNS.filter((key) => dto[key] !== undefined).map((key) => [
+      key,
+      dto[key],
+    ]),
+  );
+}
+
 @Injectable()
 export class TransactionService {
   constructor(
@@ -175,7 +201,10 @@ export class TransactionService {
   }
 
   createCreditCard(dto: CreateCreditCardDTO, userId: number) {
-    return this.creditCardRepository.save({ ...dto, userId });
+    return this.creditCardRepository.save({
+      ...pickEditableColumns(dto),
+      userId,
+    });
   }
 
   /**
@@ -196,28 +225,11 @@ export class TransactionService {
       throw new NotFoundException(`Credit card ${id} not found`);
     }
 
-    // Assign only the keys the caller actually sent. Spreading the DTO would
-    // write undefined over stored columns for every field omitted.
-    // The list is explicit because the global ValidationPipe has no whitelist:
-    // the body can carry anything, including id or userId.
-    const editable = [
-      'lastDigits',
-      'bank',
-      'franchise',
-      'limit',
-      'closingDay',
-      'name',
-      'isAccount',
-    ] as const;
-    const { archived } = dto;
-    for (const key of editable) {
-      if (dto[key] !== undefined) {
-        Object.assign(card, { [key]: dto[key] });
-      }
-    }
+    Object.assign(card, pickEditableColumns(dto));
 
     // archived is not a column: it is stored as the server's date. Checked by
     // type because @IsOptional lets null through, and null must not restore.
+    const { archived } = dto;
     if (typeof archived === 'boolean') {
       card.archivedAt = archived ? new Date() : null;
     }
