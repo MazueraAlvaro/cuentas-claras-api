@@ -142,6 +142,20 @@ describe('TransactionService.updateCreditCard', () => {
       expect(card).not.toHaveProperty('archived');
     });
 
+    it('esconder una ya oculta conserva la fecha original', async () => {
+      const archivedAt = new Date('2026-03-05T00:00:00Z');
+      creditCardRepository.findOneBy.mockResolvedValue({
+        ...activeCard(),
+        archivedAt,
+      });
+      const card = await service.updateCreditCard(
+        1,
+        { archived: true },
+        USER_ID,
+      );
+      expect(card.archivedAt).toBe(archivedAt);
+    });
+
     it('archived false la deja activa', async () => {
       creditCardRepository.findOneBy.mockResolvedValue({
         ...activeCard(),

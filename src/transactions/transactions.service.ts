@@ -231,7 +231,8 @@ export class TransactionService {
     // type because @IsOptional lets null through, and null must not restore.
     const { archived } = dto;
     if (typeof archived === 'boolean') {
-      card.archivedAt = archived ? new Date() : null;
+      if (archived) card.archivedAt ??= new Date();
+      else card.archivedAt = null;
     }
 
     return this.creditCardRepository.save(card);
