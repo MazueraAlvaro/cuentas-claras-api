@@ -1,9 +1,13 @@
-import { INestApplication, NotFoundException } from '@nestjs/common';
+import {
+  INestApplication,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull } from 'typeorm';
 import { CreditCard } from 'src/database/entities/credit-card.entity';
 import { Transaction } from 'src/database/entities/transaction.entity';
 import { TransactionCategory } from 'src/database/entities/transaction-category.entity';
@@ -303,5 +307,158 @@ describe('TransactionService.registerTransactionFromQueue', () => {
 
     expect(values).toHaveBeenCalledTimes(1);
     expect(values.mock.calls[0][0].userId).toBeUndefined();
+  });
+});
+
+describe('TransactionService.getCreditCards', () => {
+  let service: TransactionService;
+  let creditCardRepository: { find: jest.Mock };
+
+  beforeEach(async () => {
+    creditCardRepository = { find: jest.fn().mockResolvedValue([]) };
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
+        { provide: ConfigService, useValue: {} },
+        { provide: getRepositoryToken(Transaction), useValue: {} },
+        {
+          provide: getRepositoryToken(CreditCard),
+          useValue: creditCardRepository,
+        },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        { provide: getRepositoryToken(UserChannel), useValue: {} },
+      ],
+    }).compile();
+    service = moduleRef.get(TransactionService);
+  });
+
+  it('por defecto devuelve solo las activas', async () => {
+    await service.getCreditCards(USER_ID, false);
+    expect(creditCardRepository.find).toHaveBeenCalledWith({
+      where: { userId: USER_ID, archivedAt: IsNull() },
+      relations: ['transactions'],
+    });
+  });
+
+  it('con includeArchived devuelve todas', async () => {
+    await service.getCreditCards(USER_ID, true);
+    expect(creditCardRepository.find).toHaveBeenCalledWith({
+      where: { userId: USER_ID },
+      relations: ['transactions'],
+    });
+  });
+});
+
+// Over HTTP: how the query string turns into includeArchived, and that the
+// history route keeps seeing hidden cards.
+describe('GET /transactions cards over HTTP (getCreditCards, by-cards)', () => {
+  const cards = [
+    { id: 1, userId: USER_ID, archivedAt: null, transactions: [] },
+    {
+      id: 2,
+      userId: USER_ID,
+      archivedAt: new Date('2026-06-01T00:00:00Z'),
+      transactions: [],
+    },
+  ].map((card) => ({
+    ...card,
+    transactions: [{ amount: 1000, datetime: new Date('2026-03-01') }],
+  }));
+  // Every condition given to the query builder, to tell whether any of them
+  // filters on archivedAt: the fake itself cannot apply a WHERE.
+  const conditions = jest.fn();
+  const queryBuilder = {
+    where: (...args: unknown[]) => (conditions(...args), queryBuilder),
+    andWhere: (...args: unknown[]) => (conditions(...args), queryBuilder),
+    leftJoinAndSelect: (...args: unknown[]) => (
+      conditions(...args),
+      queryBuilder
+    ),
+    getMany: () => Promise.resolve(cards),
+  };
+  let app: INestApplication;
+  let serviceSpy: jest.SpyInstance;
+
+  const get = (url: string) =>
+    request(app.getHttpServer())
+      .get(url)
+      .set('x-service-key', 'service-key')
+      .set('x-user-id', String(USER_ID));
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [TransactionsController],
+      providers: [
+        TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
+        { provide: getRepositoryToken(Transaction), useValue: {} },
+        {
+          provide: getRepositoryToken(CreditCard),
+          useValue: {
+            find: () => Promise.resolve([]),
+            createQueryBuilder: () => queryBuilder,
+          },
+        },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        { provide: getRepositoryToken(UserChannel), useValue: {} },
+        {
+          provide: getRepositoryToken(User),
+          useValue: { findOneBy: () => Promise.resolve({ id: USER_ID }) },
+        },
+        { provide: ConfigService, useValue: { get: () => 'service-key' } },
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+      ],
+    }).compile();
+    serviceSpy = jest.spyOn(
+      moduleRef.get(TransactionService),
+      'getCreditCards',
+    );
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(new ValidationPipe());
+    await app.init();
+  });
+
+  beforeEach(() => jest.clearAllMocks());
+
+  afterAll(() => app.close());
+
+  it('pide solo las activas sin el parámetro', async () => {
+    await get('/api/transactions/credit-cards').expect(200);
+    expect(serviceSpy).toHaveBeenCalledWith(USER_ID, false);
+  });
+
+  it('pide todas con ?includeArchived=true', async () => {
+    await get('/api/transactions/credit-cards?includeArchived=true').expect(
+      200,
+    );
+    expect(serviceSpy).toHaveBeenCalledWith(USER_ID, true);
+  });
+
+  it.each(['1', 'TRUE', 'yes', ''])(
+    'trata ?includeArchived=%p como falso',
+    async (valor) => {
+      await get(
+        `/api/transactions/credit-cards?includeArchived=${valor}`,
+      ).expect(200);
+      expect(serviceSpy).toHaveBeenCalledWith(USER_ID, false);
+    },
+  );
+
+  it('/by-cards incluye las archivadas, con su archivedAt', async () => {
+    const cuerpo = await get(
+      '/api/transactions/by-cards?from=2026-01-01&to=2026-12-31',
+    ).expect(200);
+
+    expect(cuerpo.body).toHaveLength(2);
+    expect(cuerpo.body.map((c) => c.archivedAt)).toEqual([
+      null,
+      expect.any(String),
+    ]);
+    expect(conditions).toHaveBeenCalled();
+    expect(JSON.stringify(conditions.mock.calls)).not.toContain('archivedAt');
   });
 });

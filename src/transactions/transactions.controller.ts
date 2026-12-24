@@ -51,8 +51,15 @@ export class TransactionsController {
   }
 
   @Get('/credit-cards')
-  getCreditCards(@CurrentUser() user: User) {
-    return this.transactionsService.getCreditCards(user.id);
+  getCreditCards(
+    @CurrentUser() user: User,
+    @Query('includeArchived') includeArchived?: string,
+  ) {
+    // No transform in the ValidationPipe: the value is text, so compare text.
+    return this.transactionsService.getCreditCards(
+      user.id,
+      includeArchived === 'true',
+    );
   }
 
   @Post('/credit-cards')

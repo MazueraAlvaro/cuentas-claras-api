@@ -165,9 +165,11 @@ export class TransactionService {
     return transaction;
   }
 
-  getCreditCards(userId: number) {
+  // Hidden cards are only left out of this list, the one used to pick a card
+  // for a new charge. History and budget queries keep seeing them.
+  getCreditCards(userId: number, includeArchived: boolean) {
     return this.creditCardRepository.find({
-      where: { userId },
+      where: { userId, ...(!includeArchived && { archivedAt: IsNull() }) },
       relations: ['transactions'],
     });
   }
