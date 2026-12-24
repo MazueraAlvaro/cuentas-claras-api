@@ -541,3 +541,90 @@ describe('GET /transactions cards over HTTP (getCreditCards, by-cards)', () => {
     expect(JSON.stringify(conditions.mock.calls)).not.toContain('archivedAt');
   });
 });
+
+// Over HTTP on purpose: the ValidationPipe has no whitelist, so whatever the
+// body carries reaches the service.
+describe('PATCH /transactions/credit-cards/:id', () => {
+  const storedCard = () => ({
+    id: 1,
+    userId: USER_ID,
+    name: 'VISA BdO',
+    closingDay: 16,
+    archivedAt: null,
+  });
+  const repository = { findOneBy: jest.fn(), save: jest.fn((c) => c) };
+  let app: INestApplication;
+
+  const patch = (body: object) =>
+    request(app.getHttpServer())
+      .patch('/api/transactions/credit-cards/1')
+      .set('x-service-key', 'service-key')
+      .set('x-user-id', String(USER_ID))
+      .send(body)
+      .expect(200);
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [TransactionsController],
+      providers: [
+        TransactionService,
+        { provide: getRepositoryToken(ChannelLinkToken), useValue: {} },
+        { provide: DataSource, useValue: {} },
+        { provide: getRepositoryToken(Transaction), useValue: {} },
+        { provide: getRepositoryToken(CreditCard), useValue: repository },
+        { provide: getRepositoryToken(TransactionCategory), useValue: {} },
+        { provide: getRepositoryToken(UserChannel), useValue: {} },
+        {
+          provide: getRepositoryToken(User),
+          useValue: { findOneBy: () => Promise.resolve({ id: USER_ID }) },
+        },
+        { provide: ConfigService, useValue: { get: () => 'service-key' } },
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+      ],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.useGlobalPipes(new ValidationPipe());
+    await app.init();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    repository.findOneBy.mockResolvedValue(storedCard());
+  });
+
+  afterAll(() => app.close());
+
+  it('ignora userId, id y archivedAt del cuerpo', async () => {
+    await patch({
+      name: 'Otro',
+      userId: OTHER_USER_ID,
+      id: 2,
+      archivedAt: '2020-01-01T00:00:00.000Z',
+    });
+
+    expect(repository.save).toHaveBeenCalledWith({
+      ...storedCard(),
+      name: 'Otro',
+    });
+  });
+
+  it('escribe todas las columnas editables', async () => {
+    const editable = {
+      lastDigits: '9876',
+      bank: 'Otro banco',
+      franchise: 'AMEX',
+      limit: 5000,
+      closingDay: 3,
+      name: 'Nueva',
+      isAccount: true,
+    };
+
+    await patch(editable);
+
+    expect(repository.save).toHaveBeenCalledWith({
+      ...storedCard(),
+      ...editable,
+    });
+  });
+});

@@ -198,10 +198,21 @@ export class TransactionService {
 
     // Assign only the keys the caller actually sent. Spreading the DTO would
     // write undefined over stored columns for every field omitted.
-    const { archived, ...columns } = dto;
-    for (const [key, value] of Object.entries(columns)) {
-      if (value !== undefined) {
-        card[key] = value;
+    // The list is explicit because the global ValidationPipe has no whitelist:
+    // the body can carry anything, including id or userId.
+    const editable = [
+      'lastDigits',
+      'bank',
+      'franchise',
+      'limit',
+      'closingDay',
+      'name',
+      'isAccount',
+    ] as const;
+    const { archived } = dto;
+    for (const key of editable) {
+      if (dto[key] !== undefined) {
+        Object.assign(card, { [key]: dto[key] });
       }
     }
 
